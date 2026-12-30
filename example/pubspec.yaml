@@ -1,6 +1,7 @@
 name: fluquery_example
 description: Flutter examples of app state, server-state management and dependency injection with FluQuery.
 publish_to: 'none'
+version: 1.4.0+1
 
 environment:
   sdk: ">=3.5.0 <4.0.0"

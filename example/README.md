@@ -2,7 +2,7 @@
 
 Start with **Daybreak Coffee** to see how FluQuery manages app state, server data and dependency injection in one Flutter app. The coffee shop and flight examples use local mock data and run without a backend.
 
-Use Flutter 3.32 or later. The commands below assume a fresh terminal in the repository root. To match the checked-in lockfile, run `fvm install` there and prefix the Flutter and Dart commands with `fvm`.
+The library and widget tests support Flutter 3.32 or later. Use the pinned Flutter SDK for the native example projects. Run `fvm install` in the repository root and prefix the Flutter and Dart commands below with `fvm` to match the SDK and lockfile. The Android build uses Java 17 and Android SDK 36.
 
 ## Run an entire app with FluQuery
 

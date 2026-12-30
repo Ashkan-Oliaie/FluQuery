@@ -74,6 +74,27 @@ jobs:
           flutter pub downgrade --no-example
           flutter test --no-pub
 
+  android:
+    name: Android example
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version-file: .fvmrc
+          cache: true
+      - run: flutter pub get
+        working-directory: example
+      - run: flutter build apk --debug --no-pub
+        working-directory: example
+
   comparison:
     name: Five-library order queue and shared gate
     runs-on: ubuntu-latest
