@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:fluquery_example/sdk_material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import '../shared/shared.dart';
 import 'widgets/info_card.dart';

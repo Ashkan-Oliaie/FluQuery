@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:fluquery_example/sdk_material.dart';
 
 /// A compact stat display with label and value
 class StatChip extends StatelessWidget {

@@ -57,6 +57,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version-file: .fvmrc
           cache: true
       - run: flutter pub get
       - run: dart format --output=none --set-exit-if-changed lib test example/lib example/test tool/check_release.dart
@@ -76,6 +77,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version-file: .fvmrc
           cache: true
       - run: flutter pub get
       - run: dart format --output=none --set-exit-if-changed lib test integration_test

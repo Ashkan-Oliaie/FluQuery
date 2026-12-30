@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:fluquery_example/sdk_material.dart';
 import '../../../api/api_client.dart';
 
 /// A single subtask tile with toggle and delete actions

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:fluquery_example/sdk_material.dart';
 
 /// A centered loading indicator with optional message
 class LoadingIndicator extends StatelessWidget {

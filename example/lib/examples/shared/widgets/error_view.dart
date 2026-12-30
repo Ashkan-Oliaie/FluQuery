@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:fluquery_example/sdk_material.dart';
 
 /// An error state view with retry button
 class ErrorView extends StatelessWidget {

@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:fluquery_example/sdk_material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fluquery/fluquery.dart';
 import 'package:fluquery_example/api/api_client.dart';

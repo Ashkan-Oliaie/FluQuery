@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import '../sdk_material.dart';
 import '../devtools_controller.dart';
 
 /// Stats bar showing aggregate query/mutation counts

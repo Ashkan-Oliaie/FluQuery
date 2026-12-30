@@ -135,6 +135,7 @@ In a hook widget use `useSelect<Filters, bool, bool>((value) => value)` to watch
 
 ## Upgrading from 1.3.3
 
+- FluQuery 1.x keeps Devtools on the SDK Material widgets to support Flutter 3.32. The cache and query APIs work without Material. For apps using the standalone `material_ui` package, check [Flutter's migration guidance](https://docs.flutter.dev/release/breaking-changes/material-ui-and-cupertino-ui#compatibility-bridge) before enabling the Devtools overlay.
 - Keep your existing public imports and query calls. Review any explicit `networkMode`, `throwOnError` or `structuralSharing` values and any custom client defaults. These settings now affect execution.
 - Handle cancellation on direct requests that can be superseded. Re-check code that previously relied on an older response winning a race.
 - Hydration recalculates escaped hashes from saved key segments and migrates recognized legacy records. An entry already overwritten by a collision cannot be recovered. Let a fresh read repopulate missing data.

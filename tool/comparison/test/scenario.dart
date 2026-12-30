@@ -1,6 +1,6 @@
 import 'package:fluquery_comparison/main.dart';
 import 'package:fluquery_comparison/src/panel.dart';
-import 'package:flutter/material.dart';
+import 'package:fluquery_comparison/src/sdk_material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Future<void> exerciseQueue(WidgetTester tester) async {

@@ -8,15 +8,16 @@ A warehouse worker checks off two orders on different pages while the app loads 
 
 ## Run the comparison
 
-Use Flutter 3.44.0 for the versions in this demo's lockfile. The demo is separate from the published library. Start from the repository root.
+Use the Flutter version in [`.fvmrc`](../../.fvmrc) to match the lockfile. This demo is separate from the published library. Start from the repository root. If you already have the matching Flutter SDK, skip the install step and omit the `fvm` prefix.
 
 ```sh
+fvm install
 cd tool/comparison
-flutter pub get
-flutter run -d chrome
+fvm flutter pub get
+fvm flutter run -d chrome
 ```
 
-For an iOS simulator, boot a device running iOS 15 or later in Xcode, run `flutter devices` and replace `<device-id>` in `flutter run -d <device-id>`. A tablet shows all five columns. Swipe horizontally on a phone.
+For an iOS simulator, boot a device running iOS 15 or later in Xcode, run `fvm flutter devices` and replace `<device-id>` in `fvm flutter run -d <device-id>`. A tablet shows all five columns. Swipe horizontally on a phone.
 
 - **Run scenario** starts with fresh data, drives all five columns through a failed page and two overlapping writes, then pauses after the rollback.
 - **Retry #1048** submits just the failed edit. The banner checks the request counts and compares the displayed orders with each server.
@@ -78,9 +79,9 @@ This exercise assumes a stable sort order, disjoint pages and one active save pe
 Run these commands from `tool/comparison`.
 
 ```sh
-flutter test
-flutter test --platform chrome
-flutter test -d <device-id> integration_test/orders_test.dart
+fvm flutter test
+fvm flutter test --platform chrome
+fvm flutter test -d <device-id> integration_test/orders_test.dart
 ```
 
 [The request tests](test/pagination_test.dart) verify exact cursor and write sequences, duplicate suppression, out-of-order completion, retry and disposal. [The layout tests](test/board_test.dart) and [the simulator test](integration_test/orders_test.dart) drive the same [UI scenario](test/scenario.dart). The [original gate comparison](test/shared_gate_test.dart) covers a simpler shared read.

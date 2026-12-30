@@ -1,3 +1,5 @@
+// Keep this standalone example usable on Flutter 3.32.
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:fluquery/fluquery.dart';
 

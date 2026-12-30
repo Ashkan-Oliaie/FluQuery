@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A runnable two-reader example, a guide to cache behavior and an architecture comparison with BLoC, Provider, Riverpod and Signals.
 - A [five-library order queue](https://github.com/Ashkan-Oliaie/FluQuery/tree/main/tool/comparison) with a failed page, overlapping saves, row-level rollback, retry and an iOS simulator test.
 - Regression tests, browser checks, JavaScript and WebAssembly example builds, and release checks in CI.
+- An FVM pin for Flutter 3.50.4 and Dart 3.14.4 for contributors. The package still supports Flutter 3.32.
 
 ### Upgrading
 

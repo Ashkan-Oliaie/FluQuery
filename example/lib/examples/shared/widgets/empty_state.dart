@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:fluquery_example/sdk_material.dart';
 
 /// An empty state placeholder widget
 class EmptyState extends StatelessWidget {

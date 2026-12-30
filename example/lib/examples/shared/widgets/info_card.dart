@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:fluquery_example/sdk_material.dart';
 
 /// An informational card with icon, title, and description
 class InfoCard extends StatelessWidget {

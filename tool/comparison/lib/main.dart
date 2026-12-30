@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:fluquery_comparison/src/sdk_material.dart';
 
 import 'src/board.dart';
 

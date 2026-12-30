@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:fluquery_example/sdk_material.dart';
 import 'package:fluquery/fluquery.dart';
 import '../../../api/api_client.dart';
 import '../../../constants/query_keys.dart';

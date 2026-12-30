@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:fluquery_comparison/src/sdk_material.dart';
 
 import 'comparison.dart';
 import 'orders.dart';

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:fluquery_example/sdk_material.dart';
 
 class AdvancedInfoCard extends StatelessWidget {
   final IconData icon;

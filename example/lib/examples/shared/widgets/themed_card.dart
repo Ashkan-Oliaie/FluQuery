@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:fluquery_example/sdk_material.dart';
 
 /// A card that adapts to the current theme with accent color tinting
 class ThemedCard extends StatelessWidget {

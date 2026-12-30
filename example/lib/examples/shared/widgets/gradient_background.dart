@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:fluquery_example/sdk_material.dart';
 
 /// A gradient background that adapts to light/dark theme
 class GradientBackground extends StatelessWidget {

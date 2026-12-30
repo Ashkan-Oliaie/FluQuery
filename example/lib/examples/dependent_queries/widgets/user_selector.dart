@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:fluquery_example/sdk_material.dart';
 import '../../shared/shared.dart';
 
 /// Horizontal scrolling user selector

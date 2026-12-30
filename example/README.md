@@ -1,6 +1,6 @@
 # FluQuery examples
 
-Use Flutter 3.32 or later. The commands below assume a fresh terminal in the repository root.
+Use Flutter 3.32 or later. The commands below assume a fresh terminal in the repository root. To match the checked-in lockfile, run `fvm install` there and prefix the Flutter and Dart commands with `fvm`.
 
 ## Try one shared request
 

@@ -84,12 +84,13 @@ Pack orders on two different pages while a third page loads. The second save suc
 
 The [interactive order queue](https://github.com/Ashkan-Oliaie/FluQuery/tree/main/tool/comparison) runs the same actions in FluQuery, BLoC, Provider, Riverpod and Signals. Each column talks to a separate mock server. Choose **Run scenario**, then **Retry #1048**. Tap a column title to inspect its actual Dart implementation.
 
-Run the demo from a repository checkout with Flutter 3.44.0 to match its lockfile. FluQuery itself supports Flutter 3.32 and later.
+Run the demo from a repository checkout. [FVM](https://fvm.app/) reads the project's Flutter version from [`.fvmrc`](https://github.com/Ashkan-Oliaie/FluQuery/blob/main/.fvmrc). If your Flutter installation already matches, skip the install step and omit the `fvm` prefix.
 
 ```sh
+fvm install
 cd tool/comparison
-flutter pub get
-flutter run -d chrome
+fvm flutter pub get
+fvm flutter run -d chrome
 ```
 
 See the [side-by-side comparison](https://github.com/Ashkan-Oliaie/FluQuery/blob/main/tool/comparison/README.md#how-the-five-implementations-differ) for which steps each library handles and what remains in application code. The comparison dependencies are isolated from the FluQuery package.
@@ -102,6 +103,18 @@ For a concrete decision, see [the same two-reader test in five libraries](https:
 
 ## Contributing
 
-Run `flutter pub get`, `dart analyze --fatal-infos lib test example/lib example/test`, `flutter test` and `dart tool/check_release.dart` at the repository root. Run `flutter test` separately inside `example/`. The [CI workflow](https://github.com/Ashkan-Oliaie/FluQuery/blob/main/.github/workflows/ci.yml) also covers Chrome, JavaScript, WebAssembly and publication checks.
+From the repository root, run the checks with the pinned SDK.
+
+```sh
+fvm install
+fvm flutter pub get
+fvm dart analyze --fatal-infos lib test example/lib example/test
+fvm flutter test
+fvm dart tool/check_release.dart
+cd example
+fvm flutter test
+```
+
+[CI](https://github.com/Ashkan-Oliaie/FluQuery/blob/main/.github/workflows/ci.yml) tests the package on Flutter 3.32 and the latest stable release. The comparison and publication checks use the FVM pin. CI also covers Chrome, JavaScript and WebAssembly.
 
 [Changelog](https://github.com/Ashkan-Oliaie/FluQuery/blob/main/CHANGELOG.md) · [License](https://github.com/Ashkan-Oliaie/FluQuery/blob/main/LICENSE)

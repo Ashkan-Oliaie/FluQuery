@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import '../sdk_material.dart';
 import '../../core/common/common.dart';
 
 /// Visual status indicator for a query

@@ -33,7 +33,6 @@ migrate_working_dir/
 
 # FVM
 .fvm/
-.fvmrc
 
 # Marketplace App (stress-test example)
 /app/
