@@ -48,10 +48,12 @@ class StatsPanel extends StatelessWidget {
                 Icon(Icons.analytics_rounded,
                     size: 20, color: theme.colorScheme.primary),
                 const SizedBox(width: 8),
-                Text(
-                  'Services & State',
-                  style: theme.textTheme.titleMedium
-                      ?.copyWith(fontWeight: FontWeight.bold),
+                Expanded(
+                  child: Text(
+                    'Services & State',
+                    style: theme.textTheme.titleMedium
+                        ?.copyWith(fontWeight: FontWeight.bold),
+                  ),
                 ),
               ],
             ),
@@ -86,18 +88,13 @@ class _TaskStateCard extends HookWidget {
     debugPrint('🔄 BUILD: _TaskStateCard');
 
     final taskService = useService<TaskService>(key: kTaskService);
-    final tasksCount = useSelect<TaskService, TaskState, int>(
-        (s) => s.tasks.length,
-        key: kTaskService);
-    final activeCount = useSelect<TaskService, TaskState, int>(
-        (s) => s.activeCount,
-        key: kTaskService);
-    final completedCount = useSelect<TaskService, TaskState, int>(
-        (s) => s.completedCount,
-        key: kTaskService);
-    final isLoading = useSelect<TaskService, TaskState, bool>(
-        (s) => s.isLoading,
-        key: kTaskService);
+    final (
+      tasksCount,
+      activeCount,
+      completedCount,
+      isLoading
+    ) = taskService.useSelect(
+        (s) => (s.tasks.length, s.activeCount, s.completedCount, s.isLoading));
 
     return _ServiceCard(
       icon: Icons.list_alt_rounded,
@@ -133,8 +130,7 @@ class _StatsServiceCard extends HookWidget {
     debugPrint('🔄 BUILD: _StatsServiceCard');
 
     final statsService = useService<StatsService>(key: kStats);
-    final stats =
-        useSelect<StatsService, StatsState, StatsState>((s) => s, key: kStats);
+    final stats = statsService.useWatch();
 
     return _ServiceCard(
       icon: Icons.bar_chart_rounded,

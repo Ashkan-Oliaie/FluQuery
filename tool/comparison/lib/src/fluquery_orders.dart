@@ -2,28 +2,15 @@ import 'package:fluquery/fluquery.dart';
 
 import 'orders.dart';
 
-typedef OrderIndex = ({List<int> ids, int? next});
-
 class FluQueryOrders {
   FluQueryOrders(this.api) {
-    feed = client.getInfiniteQuery<OrderIndex, Object, int>(
+    feed = client.getInfiniteQuery<OrderPage, Object, int>(
       InfiniteQueryOptions(
-        queryKey: const ['orders', 'index'],
+        queryKey: const ['orders'],
         initialPageParam: 0,
         getNextPageParam: (page, _, _, _) => page.next,
         retry: 0, // Make the first failure visible, as in the other panels.
-        queryFn: (request) async {
-          final page = await api.page(request.pageParam! as int);
-          if (request.signal?.isCancelled == true) {
-            throw const QueryCancelledException();
-          }
-          // The append-only index owns the order of IDs. An entity key owns
-          // the value, so a write never needs to rebuild earlier pages.
-          for (final order in page.orders) {
-            client.setQueryData(rowKey(order.id), order);
-          }
-          return (ids: page.orders.map((o) => o.id).toList(), next: page.next);
-        },
+        queryFn: (request) => api.page(request.pageParam! as int),
       ),
     );
   }
@@ -32,12 +19,13 @@ class FluQueryOrders {
   final client = QueryClient(
     config: QueryClientConfig(logLevel: LogLevel.none),
   );
-  late final InfiniteQuery<OrderIndex, Object, int> feed;
+  late final InfiniteQuery<OrderPage, Object, int> feed;
   final _saves = <int, Mutation<Order, Object, Order, Order>>{};
   bool _disposed = false;
 
-  QueryKey rowKey(int id) => ['orders', 'row', id];
-  Order _read(int id) => client.getQueryData<Order>(rowKey(id))!;
+  Order _read(int id) => feed.state.pages
+      .expand((page) => page.orders)
+      .firstWhere((order) => order.id == id);
 
   Future<void> load() async {
     try {
@@ -55,7 +43,13 @@ class FluQueryOrders {
   }
 
   void _put(Order order) {
-    if (!_disposed) client.setQueryData(rowKey(order.id), order);
+    if (_disposed) return;
+    feed.updateItems<Order>(
+      items: (page) => page.orders,
+      replace: (page, rows) => (orders: rows, next: page.next),
+      where: (row) => row.id == order.id,
+      update: (_) => order,
+    );
   }
 
   Future<void> toggle(int id) async {
@@ -89,10 +83,7 @@ class FluQueryOrders {
   Orders get state {
     final page = feed.state;
     return Orders(
-      rows: [
-        for (final p in page.pages)
-          for (final id in p.ids) _read(id),
-      ],
+      rows: [for (final p in page.pages) ...p.orders],
       next: page.pages.isEmpty ? 0 : page.pages.last.next,
       loading: page.isFetching,
       pageFailed: page.error != null,

@@ -94,7 +94,7 @@ class MutationSnapshot {
       mutationKey:
           mutation.options.mutationKey?.join(' / ') ?? mutation.mutationId,
       status: mutation.state.status,
-      isPending: mutation.state.isPending,
+      isPending: mutation.pendingCount > 0,
       error: mutation.state.rawError,
       submittedAt: mutation.state.submittedAt,
     );
@@ -283,7 +283,7 @@ class DevtoolsController extends ChangeNotifier {
       staleQueries: allQueries.where((q) => q.isStale).length,
       errorQueries: allQueries.where((q) => q.state.hasError).length,
       activeQueries: allQueries.where((q) => q.hasObservers).length,
-      pendingMutations: allMutations.where((m) => m.state.isPending).length,
+      pendingMutations: client.mutatingCount(),
       persistedQueries: persistedCount,
       totalServices: _services.length,
     );

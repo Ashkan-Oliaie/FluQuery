@@ -406,6 +406,9 @@ class _TypedQueryWrapper<TData, TError> implements Query<TData, TError> {
   }
 
   @override
+  void patchData(TData data) => _inner.patchData(data);
+
+  @override
   void setError(Object? error) {
     _inner.setError(error);
   }

@@ -1,6 +1,10 @@
 # Should FluQuery be part of the app architecture?
 
-**Use FluQuery as the shared cache for remote reads when the same data appears on several screens and its freshness matters.** In a read-heavy app, a `QueryClient`, repositories and local widget state can be enough. In a checkout, onboarding flow or editor, give the workflow its own owner. That owner can already exist in the app.
+**FluQuery can handle an app's shared state, dependencies and server cache on its own.** Use a `ServiceScope` above the navigator for app-wide services, another inside a route for a short-lived draft, and a `QueryClient` for shared reads. Flutter widgets can keep owning focus, scrolling and animation. An app with existing controllers can adopt just the query layer.
+
+In [Daybreak Coffee](whole-app-state.md), the menu comes from a query, a cart belongs to the app, and a checkout belongs to one route. A checkout can read the cart and submit an order. Only the UI coordinates clearing the cart and leaving the route after success. The [checkout test](../example/test/coffee_test.dart) uses a plain fake order service and a read-only cart without starting a widget tree.
+
+If the app already has a DI container, keep it in charge of constructing repositories. Bind those instances by interface at the app boundary and let each route own its controllers. The caller closes borrowed objects, while FluQuery disposes the services the route creates.
 
 The first design question is who owns the last confirmed server value. Pick one owner per resource. A second cache means a second place to invalidate, retry and clear on sign-out. This fits the separation of views, data access and repositories in [Flutter's architecture guide](https://docs.flutter.dev/app-architecture/guide).
 
@@ -8,7 +12,7 @@ The first design question is who owns the last confirmed server value. Pick one 
 
 [Run the five-column comparison](https://github.com/Ashkan-Oliaie/FluQuery/tree/main/tool/comparison). Each implementation receives the same user actions and has its own deterministic mock server. Duplicate page requests, a failed page, two pending edits, a new page arriving during the writes and a late rejection all occur in one run. The UI lets you retry just the failed order and inspect the Dart source behind each column.
 
-The small, single-screen queue makes the trade-off clear. BLoC, Provider, Riverpod and Signals can each keep the list, cursor and per-row state together. In FluQuery 1.3.4, the example uses an infinite query for ordered IDs and separate cache entries for rows. That takes explicit mapping. It pays off when a detail screen or another list can read the same order key. A simple screen with no shared data may be easier to maintain as one notifier.
+The small, single-screen queue makes the trade-off clear. BLoC, Provider, Riverpod and Signals can each keep the list, cursor and per-row state together. In FluQuery 1.4.0 the infinite query stores complete pages. `updateItems` replaces one matching row in the latest pages. A notifier can still be simpler for a short list with no shared reads. If many unrelated lists show the same order, consider a common entity store to avoid updating each list separately.
 
 ## A shared gate read with two listeners
 
@@ -69,7 +73,8 @@ FluQuery provides callbacks, scoped pending counts and cache updates. **The roll
 
 | Project | Recommendation | Reason to reconsider |
 | --- | --- | --- |
-| New catalog, dashboard or API-heavy app | Start with FluQuery for server data and widget state for local UI. | A single screen with one request can use a simpler local solution. |
+| New catalog, dashboard or API-heavy app | Start with queries for server data and scoped services for shared state. | A single screen with one request can use a simpler local solution. |
+| New checkout, multi-step form or onboarding flow | Put a service above the steps, inject a narrow repository and derive values with `ComputedState`. | If transitions require an auditable event stream, explicitly model events or use an event-based controller. |
 | Existing BLoC app | Keep BLoC for transitions and commands. Add FluQuery where several features repeat cache policy. | If the repository already handles freshness and sharing, keep it. |
 | Existing Provider app | Provide repositories as usual. Put a client above the routes that share reads. | A small notifier may already cover the entire use case. |
 | Existing Riverpod app | Start with Riverpod alone. Reassess after identifying a repeated gap such as cursor management and cache inspection. | [Riverpod already provides retries and experimental persistence](https://riverpod.dev/docs/whats_new). Duplicating a family in a query cache adds two lifecycles. |

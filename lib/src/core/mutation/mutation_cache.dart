@@ -94,7 +94,7 @@ class MutationCache {
           (key == null || !QueryKeyUtils.matchesFilter(key, mutationKey))) {
         return false;
       }
-      if (pending != null && mutation.state.isPending != pending) {
+      if (pending != null && (mutation.pendingCount > 0) != pending) {
         return false;
       }
       if (predicate != null && !predicate(mutation)) {

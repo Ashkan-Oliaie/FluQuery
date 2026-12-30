@@ -26,7 +26,7 @@ abstract class ServiceRef {
   /// - Waits for [Service.onInit()] to complete
   /// - Handles concurrent access safely (no race conditions)
   ///
-  /// Use [name] to get a named instance registered with [registerNamed].
+  /// Use [name] to get an instance registered with `ServiceContainer.registerNamed`.
   ///
   /// Throws [ServiceNotFoundException] if the service is not registered.
   /// Throws [CircularDependencyException] if circular dependency detected.
@@ -48,8 +48,8 @@ abstract class ServiceRef {
   /// - You're in a synchronous context (constructor) and will use the service later
   /// - The service has no async initialization
   ///
-  /// ⚠️ WARNING: If the service has async [onInit], it may not be complete
-  /// when this returns. Prefer [get] unless you have a specific reason.
+  /// Asynchronous [Service.onInit] work may still be running when this
+  /// returns. Use [get] when the caller needs a fully initialized service.
   ///
   /// Example:
   /// ```dart

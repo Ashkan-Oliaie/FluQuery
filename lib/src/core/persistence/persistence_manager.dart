@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../common/common.dart';
 import '../query/query.dart';
 import 'persisted_query.dart';
@@ -25,6 +27,9 @@ class PersistenceManager {
   /// When count drops to 0, we keep options but remove from counts.
   final Map<String, int> _persistObserverCounts = {};
 
+  final _storage = _StorageQueue();
+  int _restoreGeneration = 0;
+  bool _closed = false;
   bool _isHydrated = false;
   Future<void>? _hydrating;
   final Map<String, PersistedQuery> _pending = {};
@@ -57,16 +62,18 @@ class PersistenceManager {
   ///
   /// Call this during app initialization before rendering any queries.
   /// This restores previously cached query data from disk.
-  Future<void> hydrate() => _hydrating ??= _hydrate();
+  Future<void> hydrate() {
+    if (_closed || _isHydrated) return Future.value();
+    final generation = _restoreGeneration;
+    return _hydrating ??= _storage.run(null, () => _hydrate(generation));
+  }
 
-  Future<void> _hydrate() async {
-    if (_isHydrated) {
-      FluQueryLogger.debug('Cache already hydrated, skipping');
-      return;
-    }
-
+  Future<void> _hydrate(int generation) async {
+    bool superseded() => generation != _restoreGeneration;
     try {
+      if (superseded()) return;
       final persistedQueries = await _persister.restoreAll();
+      if (superseded()) return;
       FluQueryLogger.info(
           'Hydrating ${persistedQueries.length} queries from persistence');
 
@@ -105,8 +112,10 @@ class PersistenceManager {
         );
         try {
           await _persister.persistQuery(canonical);
+          if (superseded()) return;
           // Some storage adapters report a failed write only on readback.
           final saved = await _persister.restoreQuery(entry.key);
+          if (superseded()) return;
           if (saved != null &&
               saved.persistedAt.isAtSameMomentAs(canonical.persistedAt)) {
             _pending[entry.key] = canonical;
@@ -116,6 +125,7 @@ class PersistenceManager {
         }
       }
       for (final old in legacyTargets.entries) {
+        if (superseded()) return;
         if (!_pending.containsKey(old.key) &&
             _pending[old.value]?.queryHash == old.value) {
           await _persister.removeQuery(old.key).catchError((Object error) {
@@ -124,6 +134,7 @@ class PersistenceManager {
         }
       }
 
+      if (superseded()) return;
       for (final persisted in _pending.values.toList()) {
         final hash = QueryKeyUtils.hashKey(persisted.queryKey);
         final restore = _restoreRegistered[hash];
@@ -135,12 +146,12 @@ class PersistenceManager {
           _restore(persisted.queryKey, hash, hash);
         }
       }
-      _restoreRegistered.clear();
-      _isHydrated = true;
       FluQueryLogger.info('Cache hydration complete');
     } catch (e) {
       FluQueryLogger.error('Failed to hydrate cache: $e');
-      _isHydrated = true; // Mark as hydrated anyway to prevent blocking
+    } finally {
+      _restoreRegistered.clear();
+      _isHydrated = true;
     }
   }
 
@@ -179,6 +190,7 @@ class PersistenceManager {
     QueryKey queryKey,
     PersistOptions<TData> options,
   ) {
+    if (_closed) return;
     final hash = QueryKeyUtils.hashKey(queryKey);
 
     // Increment observer count
@@ -244,9 +256,7 @@ class PersistenceManager {
         FluQueryLogger.debug(
             'Hydrated data for $queryKey exceeded maxAge (${age.inMinutes}m > ${options.maxAge!.inMinutes}m), discarding');
         _queryCache.remove(existingQuery);
-        _persister
-            .removeQuery(
-                options.getEffectiveHash(QueryKeyUtils.hashKey(queryKey)))
+        _removeStored(options.getEffectiveHash(QueryKeyUtils.hashKey(queryKey)))
             .ignore();
         return;
       }
@@ -271,9 +281,7 @@ class PersistenceManager {
       _queryCache.remove(existingQuery);
 
       if (options.removeOnDeserializationError) {
-        _persister
-            .removeQuery(
-                options.getEffectiveHash(QueryKeyUtils.hashKey(queryKey)))
+        _removeStored(options.getEffectiveHash(QueryKeyUtils.hashKey(queryKey)))
             .ignore();
       }
     }
@@ -290,7 +298,7 @@ class PersistenceManager {
     DateTime? dataUpdatedAt, {
     bool failed = false,
   }) async {
-    if (data == null) return;
+    if (_closed || data == null) return;
 
     final hash = QueryKeyUtils.hashKey(queryKey);
     final options = _persistOptions[hash];
@@ -310,12 +318,16 @@ class PersistenceManager {
         status: failed ? 'error' : 'success',
       );
 
-      await _persister.persistQuery(persisted);
+      await _storage.run(
+          effectiveHash, () => _persister.persistQuery(persisted));
       FluQueryLogger.debug('Persisted query: $queryKey (hash: $effectiveHash)');
     } catch (e) {
       FluQueryLogger.error('Failed to persist query $queryKey: $e');
     }
   }
+
+  Future<void> _removeStored(String key) =>
+      _storage.run(key, () => _persister.removeQuery(key));
 
   /// Remove a query from persistence.
   Future<void> unpersist(QueryKey queryKey) async {
@@ -323,22 +335,40 @@ class PersistenceManager {
     final options = _persistOptions[hash];
     final effectiveHash = options?.getEffectiveHash(hash) ?? hash;
 
-    await _persister.removeQuery(effectiveHash);
-    _pending.remove(effectiveHash);
-    _unclaimed.remove(hash);
     _restoreRegistered.remove(hash);
     _persistOptions.remove(hash);
+    _persistObserverCounts.remove(hash);
+    await _removeStored(effectiveHash);
+    _pending.remove(effectiveHash);
+    _unclaimed.remove(hash);
     FluQueryLogger.debug('Unpersisted query: $queryKey');
   }
 
-  /// Clear all persisted queries.
-  Future<void> clear() async {
-    await _persister.clear();
+  /// Invalidate staged records as well as the disk read currently in flight.
+  void discardHydration() {
+    _restoreGeneration++;
+    _pending.clear();
+    _unclaimed.clear();
+    _restoreRegistered.clear();
+  }
+
+  void _forgetRegistrations() {
+    discardHydration();
     _persistOptions.clear();
     _persistObserverCounts.clear();
-    _unclaimed.clear();
-    _pending.clear();
-    _restoreRegistered.clear();
+  }
+
+  /// Drain accepted writes before the caller closes its storage adapter.
+  Future<void> dispose() {
+    _closed = true;
+    _forgetRegistrations();
+    return _storage.drain();
+  }
+
+  /// Clear after earlier writes, before writes for any new registrations.
+  Future<void> clear() async {
+    _forgetRegistrations();
+    await _storage.run(null, _persister.clear);
     FluQueryLogger.info('Cleared all persisted queries');
   }
 
@@ -396,5 +426,38 @@ class PersistenceManager {
 
     // Fire and forget
     persist(queryKey, data, dataUpdatedAt);
+  }
+}
+
+/// Order writes and removals per effective storage key. A null key denotes
+/// a store-wide operation (restore or clear) which must run exclusively.
+class _StorageQueue {
+  final _pending = <String?, Future<void>>{};
+
+  Future<void> run(String? key, Future<void> Function() operation) async {
+    final previous = key == null
+        ? _pending.values.toList()
+        : <Future<void>>[
+            if ((_pending[key] ?? _pending[null]) case final prior?) prior,
+          ];
+    if (key == null) _pending.clear();
+
+    // Publish the wait handle before invoking the adapter. Each caller sees
+    // its own result, but a failed operation must not block subsequent work.
+    final done = Completer<void>();
+    _pending[key] = done.future;
+    try {
+      if (previous.isNotEmpty) await Future.wait(previous);
+      await operation();
+    } finally {
+      if (identical(_pending[key], done.future)) _pending.remove(key);
+      done.complete();
+    }
+  }
+
+  Future<void> drain() async {
+    while (_pending.isNotEmpty) {
+      await Future.wait(_pending.values.toList());
+    }
   }
 }

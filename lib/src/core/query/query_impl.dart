@@ -76,6 +76,7 @@ class Query<TData, TError> {
   final bool Function()? _isOnline;
   final void Function(Query)? _onUpdate;
   final void Function(Query)? _onFetchError;
+  final TData Function(TData)? _prepareResult;
 
   // Use dynamic to avoid web type issues with callbacks
   final List<void Function(dynamic)> _observers = [];
@@ -99,7 +100,9 @@ class Query<TData, TError> {
     bool Function()? isOnline,
     void Function(Query)? onUpdate,
     void Function(Query)? onFetchError,
-  })  : _isOnline = isOnline,
+    TData Function(TData)? prepareResult,
+  })  : _prepareResult = prepareResult,
+        _isOnline = isOnline,
         _onUpdate = onUpdate,
         _onFetchError = onFetchError,
         queryHash = queryHash ?? QueryKeyUtils.hashKey(queryKey),
@@ -334,7 +337,7 @@ class Query<TData, TError> {
         signal: token,
         meta: options?.meta ?? {},
       );
-      final result = await Retryer(
+      final response = await Retryer(
         fn: () async => await fn(context),
         retryCount: options?.retry ?? 3,
         retryDelay: options?.retryDelay ?? defaultRetryDelay,
@@ -342,10 +345,15 @@ class Query<TData, TError> {
       ).run();
 
       if (!ownsRequest()) throw const QueryCancelledException();
+      // Merge paginated reads at commit time so edits made during any async
+      // gap survive. Only the request that still owns this entry can commit.
+      final result =
+          _prepareResult == null ? response : _prepareResult(response as TData);
       final reuse = (options?.structuralSharing ?? true) &&
           _state.rawData.runtimeType == result.runtimeType &&
           const DeepCollectionEquality().equals(_state.rawData, result);
       final data = reuse ? _state.rawData : result;
+      if (!ownsRequest()) throw const QueryCancelledException();
       _state = _state.withSuccess(data);
       onDataSuccess?.call(queryKey, data, _state.dataUpdatedAt);
       _notifyObservers();
@@ -398,6 +406,14 @@ class Query<TData, TError> {
   void setData(Object? data, {DateTime? updatedAt}) {
     _state = _state.withSuccess(data, updatedAt: updatedAt);
     _notifyObservers();
+  }
+
+  /// Apply an optimistic edit without marking a request successful, clearing
+  /// its error or advancing the freshness clock.
+  void patchData(TData data) {
+    _setState(_state
+        .withData(data)
+        .copyWith(dataUpdateCount: _state.dataUpdateCount + 1));
   }
 
   /// Set error directly - takes Object? to avoid web type issues

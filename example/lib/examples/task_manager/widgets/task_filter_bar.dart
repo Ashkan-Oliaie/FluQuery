@@ -20,8 +20,12 @@ class TaskFilterBar extends StatelessWidget {
           SizedBox(height: 12),
           Row(
             children: [
-              _FilterChips(),
-              Spacer(),
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: _FilterChips(),
+                ),
+              ),
               _SortDropdown(),
             ],
           ),
@@ -43,12 +47,11 @@ class _SearchField extends HookWidget {
     final isDark = theme.brightness == Brightness.dark;
 
     final service = useService<TaskService>(key: kTaskService);
-    final search = useSelect<TaskService, TaskState, String>(
-      (s) => s.searchQuery,
-      key: kTaskService,
-    );
+    final search = service.useSelect((s) => s.searchQuery);
 
+    final controller = useTextEditingController(text: search);
     return TextField(
+      controller: controller,
       onChanged: (v) {
         debugPrint('⚡ ACTION: setSearchQuery("$v")');
         service.setSearchQuery(v);
@@ -60,6 +63,7 @@ class _SearchField extends HookWidget {
             ? IconButton(
                 onPressed: () {
                   debugPrint('⚡ ACTION: clearSearch');
+                  controller.clear();
                   service.setSearchQuery('');
                 },
                 icon: const Icon(Icons.clear),
@@ -87,10 +91,7 @@ class _FilterChips extends HookWidget {
 
     final theme = Theme.of(context);
     final service = useService<TaskService>(key: kTaskService);
-    final currentFilter = useSelect<TaskService, TaskState, TaskFilter>(
-      (s) => s.filter,
-      key: kTaskService,
-    );
+    final currentFilter = service.useSelect((s) => s.filter);
 
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -124,10 +125,7 @@ class _SortDropdown extends HookWidget {
     final isDark = theme.brightness == Brightness.dark;
 
     final service = useService<TaskService>(key: kTaskService);
-    final currentSort = useSelect<TaskService, TaskState, TaskSort>(
-      (s) => s.sort,
-      key: kTaskService,
-    );
+    final currentSort = service.useSelect((s) => s.sort);
 
     return PopupMenuButton<TaskSort>(
       initialValue: currentSort,

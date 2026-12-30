@@ -13,15 +13,13 @@ class AddTaskFab extends HookWidget {
     debugPrint('🔄 BUILD: AddTaskFab');
 
     final service = useService<TaskService>(key: kTaskService);
-    final completedCount = useSelect<TaskService, TaskState, int>(
-        (s) => s.completedCount,
-        key: kTaskService);
+    final hasCompleted = service.useSelect((s) => s.completedCount > 0);
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        if (completedCount > 0)
+        if (hasCompleted)
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
             child: FloatingActionButton.small(

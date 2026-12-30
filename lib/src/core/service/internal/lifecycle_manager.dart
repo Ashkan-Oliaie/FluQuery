@@ -1,113 +1,70 @@
 import 'dart:async';
+
 import '../service.dart';
 import '../service_key.dart';
-import '../../common/common.dart';
+import '../service_ref.dart';
 
-/// Async lock that ensures only one initialization runs at a time.
-/// Subsequent calls wait for the first to complete.
-class AsyncLock {
-  Completer<void>? _completer;
-
-  /// Execute [action] with mutual exclusion.
-  /// If already running, waits for completion without re-executing.
-  Future<void> synchronized(Future<void> Function() action) async {
-    if (_completer != null) {
-      await _completer!.future;
-      return;
-    }
-
-    _completer = Completer<void>();
-
-    try {
-      await action();
-      _completer!.complete();
-    } catch (e, st) {
-      _completer!.completeError(e, st);
-      rethrow;
-    } finally {
-      _completer = null;
-    }
-  }
-
-  /// Whether currently executing.
-  bool get isRunning => _completer != null;
-
-  /// Wait for current execution to complete (if any).
-  Future<void> waitIfRunning() async {
-    if (_completer != null) {
-      await _completer!.future.catchError((_) {});
-    }
-  }
-}
-
-/// Manages service lifecycle: initialization, disposal, and reset.
-///
-/// Provides thread-safe initialization with per-service locks to prevent
-/// race conditions when multiple callers request the same service.
+/// Each initializer runs once per instance. Track awaited dependencies across
+/// async gaps so concurrent initializers cannot silently wait on one another.
 class LifecycleManager {
-  /// Locks for initialization (one per service key)
-  final Map<ServiceKey, AsyncLock> _initLocks = {};
+  final _pending = Map<Service, Future<void>>.identity();
+  final _waiting = <ServiceKey, Set<ServiceKey>>{};
 
-  /// Currently initializing service key (for store ownership tracking)
-  ServiceKey? _currentlyInitializing;
-
-  /// Get the currently initializing service key.
-  ServiceKey? get currentlyInitializing => _currentlyInitializing;
-
-  /// Initialize a service with a lock to prevent double initialization.
-  Future<void> initializeWithLock(ServiceKey key, Service service) async {
+  Future<void> initializeWithLock(ServiceKey key, Service service,
+      {bool background = false}) async {
     if (service.isInitialized) return;
-
-    final lock = _initLocks.putIfAbsent(key, () => AsyncLock());
-    await lock.synchronized(() => _doInitialize(key, service));
-  }
-
-  Future<void> _doInitialize(ServiceKey key, Service service) async {
-    if (service.isInitialized) return;
-
-    final previouslyInitializing = _currentlyInitializing;
-    _currentlyInitializing = key;
-
+    final source = background ? null : Zone.current[this] as ServiceKey?;
+    final edges = _waiting[source];
+    if (source != null && edges != null) {
+      final path = _path(key, source, {});
+      if (path != null) {
+        throw CircularDependencyException(
+          [source.type, ...path.map((entry) => entry.type)],
+        );
+      }
+      edges.add(key);
+    }
     try {
-      await service.initialize();
-      FluQueryLogger.debug('Initialized service: $key');
-    } catch (e, stackTrace) {
-      FluQueryLogger.error(
-        'Failed to initialize service $key: $e',
-        e,
-        stackTrace,
-      );
-      rethrow;
+      var future = _pending[service];
+      if (future == null) {
+        final completion = Completer<void>();
+        future = _pending[service] = completion.future;
+        _waiting[key] = {};
+        // Publish the future before onInit can request another service.
+        completion.complete(runZoned(() async {
+          try {
+            await service.initialize();
+          } finally {
+            _waiting.remove(key);
+            _pending.remove(service);
+          }
+        }, zoneValues: {this: key}));
+      }
+      await future;
     } finally {
-      _currentlyInitializing = previouslyInitializing;
+      edges?.remove(key);
     }
   }
 
-  /// Dispose a service.
-  Future<void> dispose(Service service) async {
-    if (service.isDisposed) return;
-    await service.dispose();
-    FluQueryLogger.debug('Disposed service: ${service.runtimeType}');
+  List<ServiceKey>? _path(
+      ServiceKey from, ServiceKey target, Set<ServiceKey> seen) {
+    if (from == target) return [target];
+    if (!seen.add(from)) return null;
+    for (final next in _waiting[from] ?? const <ServiceKey>{}) {
+      final path = _path(next, target, seen);
+      if (path != null) return [from, ...path];
+    }
+    return null;
   }
 
-  /// Reset a service.
-  Future<void> reset(Service service) async {
-    await service.reset();
-    FluQueryLogger.debug('Reset service: ${service.runtimeType}');
+  Future<void> settle(Service service) async {
+    // The original caller receives initialization errors. Cleanup still runs.
+    await _pending[service]?.catchError((_) {});
   }
 
-  /// Wait for all pending initializations to complete.
   Future<void> waitForPendingInitializations() async {
-    final runningLocks = _initLocks.values.where((l) => l.isRunning).toList();
-    if (runningLocks.isNotEmpty) {
-      FluQueryLogger.debug(
-          'Waiting for ${runningLocks.length} pending initializations');
-      await Future.wait(runningLocks.map((l) => l.waitIfRunning()));
+    while (_pending.isNotEmpty) {
+      await Future.wait(_pending.keys.toList().map(settle));
     }
-  }
-
-  /// Clear all locks.
-  void clear() {
-    _initLocks.clear();
   }
 }

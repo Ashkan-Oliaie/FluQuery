@@ -6,6 +6,8 @@ A warehouse worker checks off two orders on different pages while the app loads 
 
 ![iPad simulator showing five queues after #1048 failed. All eight orders remain and #1045 stays packed.](screenshots/ipad-rollback.png)
 
+The iPad capture shows the 1.3.4 implementation. The 1.4.0 demo uses `updateItems` for the same rollback.
+
 ## Run the comparison
 
 Use the Flutter version in [`.fvmrc`](../../.fvmrc) to match the lockfile. This demo is separate from the published library. Start from the repository root. If you already have the matching Flutter SDK, skip the install step and omit the `fvm` prefix.
@@ -45,7 +47,7 @@ The same [immutable view data](lib/src/orders.dart), [widgets](lib/src/panel.dar
 
 | Responsibility | [FluQuery](lib/src/fluquery_orders.dart) | [BLoC](lib/src/bloc_orders.dart) | [Provider](lib/src/provider_orders.dart) | [Riverpod](lib/src/riverpod_orders.dart) | [Signals](lib/src/signals_orders.dart) |
 | --- | --- | --- | --- | --- | --- |
-| Own the feed | Infinite query of ID pages and a cache key per order | Bloc state and two event handlers | ChangeNotifier model | Notifier in a provider container | Signals projected into a computed view |
+| Own the feed | One infinite query of order pages | Bloc state and two event handlers | ChangeNotifier model | Notifier in a provider container | Signals projected into a computed view |
 | Handle duplicate page requests | `fetchNextPage()` joins the in-flight call | Guard in `LoadPage` | Guard before notifying | Guard before assigning state | Check the loading signal |
 | Retry a failed page | The query retains pages and exposes the error | Keep the cursor in error state | Publish the error with the previous list | Assign an error flag while retaining rows | Set the failure signal and leave the cursor alone |
 | Prevent duplicate writes | Check `isMutating` for the order key | Check pending IDs in the event handler | Check pending IDs on the model | Check pending IDs in the notifier | Check the saving set |
@@ -56,7 +58,7 @@ The same [immutable view data](lib/src/orders.dart), [widgets](lib/src/panel.dar
 
 Saving a snapshot of the entire list when #1048 starts is tempting. That snapshot contains six rows, with #1045 unpacked. Restoring it after the failure would erase two rows and undo a successful write. Capture one row instead. Apply it to the **current** collection when the response arrives.
 
-The BLoC, Provider, Riverpod and Signals examples share an application helper, [`Orders.replace`](lib/src/orders.dart). It copies the latest rows and changes only the matching ID and its pending and failure flags. FluQuery writes the previous order to its individual cache key. All five implementations decide which row to capture and when to restore it.
+The BLoC, Provider, Riverpod and Signals examples share an application helper, [`Orders.replace`](lib/src/orders.dart). It copies the latest rows and changes only the matching ID and its pending and failure flags. FluQuery uses `feed.updateItems<Order>` to restore the previous order by ID in the current pages. All five implementations decide which row to capture and when to restore it.
 
 | Implementation | Where the previous row lives | Code used after failure |
 | --- | --- | --- |
@@ -70,7 +72,18 @@ The BLoC, Provider, Riverpod and Signals examples share an application helper, [
 
 FluQuery takes care of joining reads, retaining earlier pages after a failure and tracking mutation status by key. This implementation explicitly sets `retry: 0` so that users can see the same failure in all five columns. The application supplies the rollback policy.
 
-There is a cost in 1.3.4. The example separates page membership from entity values because there is no typed operation for patching a single row inside cached infinite pages. That mapping is useful if another screen also displays the order by ID. A single screen can be simpler with a notifier or Bloc and an immutable list. A future typed page updater would remove some of the mapping code.
+In 1.4.0 the FluQuery panel stores each order directly in its page. The app defines how to extract rows, preserve the cursor and match an ID. The library scans the loaded rows and copies only the changed pages and their row lists. A concurrently loaded page merges with those edits.
+
+```dart
+feed.updateItems<Order>(
+  items: (page) => page.orders,
+  replace: (page, rows) => (orders: rows, next: page.next),
+  where: (row) => row.id == order.id,
+  update: (_) => order,
+);
+```
+
+A full refresh replaces the feed. Cancel a conflicting refresh before an optimistic update. A separate detail query has its own cache entry, so update or invalidate that key too.
 
 This exercise assumes a stable sort order, disjoint pages and one active save per order. A refresh returning overlapping rows would also need to reconcile pending edits. Durable offline delivery, server versioning, database conflicts and real transport cancellation are outside this mock.
 

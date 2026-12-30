@@ -379,7 +379,7 @@ void main() {
         final childScope = client.services!.createScope();
         childScope.register<LoggingService>((_) => LoggingService());
 
-        final childLogger = childScope.get<LoggingService>();
+        final childLogger = await childScope.get<LoggingService>();
 
         expect(childLogger, isNot(same(parentLogger)));
       });

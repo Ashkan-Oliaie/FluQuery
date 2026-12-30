@@ -36,10 +36,7 @@ class _TitleBar extends HookWidget {
     final isDark = theme.brightness == Brightness.dark;
 
     final service = useService<TaskService>(key: kTaskService);
-    final isLoading = useSelect<TaskService, TaskState, bool>(
-      (s) => s.isLoading,
-      key: kTaskService,
-    );
+    final isLoading = service.useSelect((s) => s.isLoading);
 
     return Row(
       children: [
@@ -51,12 +48,19 @@ class _TitleBar extends HookWidget {
           ),
         ),
         const SizedBox(width: 8),
-        Text(
-          'Task Manager',
-          style: theme.textTheme.headlineSmall
-              ?.copyWith(fontWeight: FontWeight.bold),
+        Expanded(
+          child: Text(
+            'Task Manager',
+            style: theme.textTheme.headlineSmall
+                ?.copyWith(fontWeight: FontWeight.bold),
+          ),
         ),
-        const Spacer(),
+        if (Scaffold.of(context).hasEndDrawer)
+          IconButton(
+            tooltip: 'Services & State',
+            onPressed: () => Scaffold.of(context).openEndDrawer(),
+            icon: const Icon(Icons.analytics_outlined),
+          ),
         if (isLoading)
           const Padding(
             padding: EdgeInsets.only(right: 12),
@@ -87,28 +91,22 @@ class _StatsRow extends HookWidget {
 
     final theme = Theme.of(context);
 
-    final totalCount = useSelect<TaskService, TaskState, int>(
-      (s) => s.tasks.length,
-      key: kTaskService,
-    );
-    final activeCount = useSelect<TaskService, TaskState, int>(
-      (s) => s.activeCount,
-      key: kTaskService,
-    );
-    final completedCount = useSelect<TaskService, TaskState, int>(
-      (s) => s.completedCount,
-      key: kTaskService,
-    );
+    final (
+      totalCount,
+      activeCount,
+      completedCount
+    ) = useService<TaskService>(key: kTaskService)
+        .useSelect((s) => (s.tasks.length, s.activeCount, s.completedCount));
 
-    return Row(
+    return Wrap(
+      spacing: 12,
+      runSpacing: 8,
       children: [
         _StatBadge(
             label: 'Total',
             value: totalCount,
             color: theme.colorScheme.primary),
-        const SizedBox(width: 12),
         _StatBadge(label: 'Active', value: activeCount, color: Colors.orange),
-        const SizedBox(width: 12),
         _StatBadge(label: 'Done', value: completedCount, color: Colors.green),
       ],
     );

@@ -60,6 +60,12 @@ class Mutation<TData, TError, TVariables, TContext> {
   MutationOptions<TData, TError, TVariables, TContext> _options;
   MutationState<TData, TError, TVariables, TContext> _state;
 
+  int _latestSubmission = 0;
+  int _inFlight = 0;
+
+  /// Includes older submissions even after the newest submission settles.
+  int get pendingCount => _inFlight == 0 && _state.isPending ? 1 : _inFlight;
+
   // Use dynamic observer type to avoid web cast issues
   final List<void Function(dynamic)> _observers = [];
 
@@ -111,10 +117,33 @@ class Mutation<TData, TError, TVariables, TContext> {
     _notifyObservers();
   }
 
-  /// Execute the mutation - returns Object? to avoid web type issues
+  // The view follows the newest submission. Each call still resolves its
+  // own future and runs its callbacks, including an older row's rollback.
+  void _finish(
+      int id, MutationState<TData, TError, TVariables, TContext> next) {
+    _inFlight--;
+    if (id == _latestSubmission) _state = next;
+    _notifyObservers();
+  }
+
+  /// Execute a mutation. Overlapping calls share a view of the most recent
+  /// submission. Use [pendingCount] to track all operations still in progress.
   Future<Object?> mutate(TVariables variables) async {
     final options = _options;
+    final id = ++_latestSubmission;
+    _inFlight++;
     TContext? context;
+    Object? data;
+    final previousData = _state.rawData;
+    final submittedAt = DateTime.now();
+    MutationState<TData, TError, TVariables, TContext> snapshot() =>
+        MutationState<TData, TError, TVariables, TContext>(
+          data: previousData,
+          status: MutationStatus.pending,
+          variables: variables,
+          context: context,
+          submittedAt: submittedAt,
+        );
 
     try {
       if (options.networkMode == NetworkMode.always ||
@@ -122,26 +151,11 @@ class Mutation<TData, TError, TVariables, TContext> {
               _isOnline?.call() == false)) {
         throw StateError('Mutation blocked by network policy');
       }
-      // Call onMutate
       context = options.onMutate?.call(variables);
-
-      // Use Object? for variables and context to avoid web type issues
-      _setState(MutationState<TData, TError, TVariables, TContext>(
-        data: _state.rawData,
-        error: null,
-        status: MutationStatus.pending,
-        variables: variables as Object?,
-        context: context as Object?,
-        submittedAt: DateTime.now(),
-        failureCount: 0,
-        failureReason: null,
-        isPaused: false,
-      ));
+      if (id == _latestSubmission) _setState(snapshot());
 
       FluQueryLogger.debug('Mutation started: $mutationId');
 
-      // Execute with retries
-      Object? data;
       int failureCount = 0;
 
       while (true) {
@@ -157,33 +171,34 @@ class Mutation<TData, TError, TVariables, TContext> {
           await Future.delayed(options.retryDelay(failureCount - 1, error));
         }
       }
-
-      _setState(_state.withSuccess(data));
-
-      FluQueryLogger.debug('Mutation success: $mutationId');
-
-      // Call callbacks with typed data
-      final dynamic typedData = data;
-      options.onSuccess?.call(typedData, variables, context);
-      options.onSettled?.call(typedData, null, variables, context);
-
-      return data;
     } catch (error, stackTrace) {
       FluQueryLogger.error('Mutation error: $mutationId', error, stackTrace);
-
-      _setState(_state.withError(error));
-
-      // Call callbacks with typed error
+      _finish(id, snapshot().withError(error));
       final dynamic typedError = error;
-      options.onError?.call(typedError, variables, context);
-      options.onSettled?.call(null, typedError, variables, context);
-
+      try {
+        options.onError?.call(typedError, variables, context);
+      } finally {
+        options.onSettled?.call(null, typedError, variables, context);
+      }
       rethrow;
     }
+
+    // A failed UI callback must never turn a confirmed write into a rollback.
+    _finish(id, snapshot().withSuccess(data));
+    FluQueryLogger.debug('Mutation success: $mutationId');
+    final dynamic typedData = data;
+    try {
+      options.onSuccess?.call(typedData, variables, context);
+    } finally {
+      options.onSettled?.call(typedData, null, variables, context);
+    }
+    return data;
   }
 
-  /// Reset the mutation state
+  /// Clear the displayed result. Older requests can still settle and run
+  /// their callbacks, but cannot repopulate this view.
   void reset() {
+    _latestSubmission++;
     _setState(MutationState<TData, TError, TVariables, TContext>());
   }
 }

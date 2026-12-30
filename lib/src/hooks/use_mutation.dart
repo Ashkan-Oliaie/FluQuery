@@ -130,10 +130,10 @@ UseMutationResult<TData, TError, TVariables, TContext>
     mutation.addObserver(listener);
     return () {
       mutation.removeObserver(listener);
-      if (mutation.state.isPending) {
+      if (mutation.pendingCount > 0) {
         // Keep pending operations visible to useIsMutating after unmount.
         void release(dynamic _) {
-          if (mutation.state.isPending) return;
+          if (mutation.pendingCount > 0) return;
           mutation.removeObserver(release);
           client.mutationCache.remove(mutation);
         }

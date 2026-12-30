@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'common/common.dart';
 import 'query/query.dart';
 import 'mutation/mutation.dart';
@@ -24,6 +26,8 @@ class QueryClient {
   // Managers
   PersistenceManager? _persistenceManager;
   ServiceContainer? _services;
+  Future<void>? _serviceTransition;
+  Future<void>? _disposing;
 
   // Network state
   bool _isOnline = true;
@@ -109,7 +113,8 @@ class QueryClient {
   /// Initialize the service container.
   ///
   /// Call this to enable service management in the client.
-  /// Pass a configuration callback to register services.
+  /// Configure services before mounting readers. Concurrent replacements run
+  /// in order. If initialization fails, the previous container stays available.
   ///
   /// Example:
   /// ```dart
@@ -122,13 +127,38 @@ class QueryClient {
   Future<void> initServices(
     void Function(ServiceContainer container) configure,
   ) async {
-    _services = ServiceContainer(
+    if (_disposing != null) throw StateError('QueryClient has been disposed.');
+    final preceding = _serviceTransition;
+    final done = Completer<void>();
+    _serviceTransition = done.future;
+    try {
+      if (preceding != null) await preceding;
+      await _installServices(configure);
+    } finally {
+      // Let the next request continue even if this caller saw an error.
+      if (identical(_serviceTransition, done.future)) _serviceTransition = null;
+      done.complete();
+    }
+  }
+
+  Future<void> _installServices(
+    void Function(ServiceContainer container) configure,
+  ) async {
+    final previous = _services;
+    final next = ServiceContainer(
       queryCache: _queryCache,
       defaultOptions: _config.defaultOptions,
     );
-
-    configure(_services!);
-    await _services!.initialize();
+    _services = next;
+    try {
+      configure(next);
+      await next.initialize();
+    } catch (_) {
+      _services = previous;
+      await next.disposeAll();
+      rethrow;
+    }
+    await previous?.disposeAll();
   }
 
   /// Get a service by type (synchronous).
@@ -481,8 +511,9 @@ class QueryClient {
       mutatingCount(mutationKey: mutationKey) != 0;
 
   /// Get count of pending mutations
-  int mutatingCount({QueryKey? mutationKey}) =>
-      _mutationCache.findAll(mutationKey: mutationKey, pending: true).length;
+  int mutatingCount({QueryKey? mutationKey}) => _mutationCache
+      .findAll(mutationKey: mutationKey, pending: true)
+      .fold<int>(0, (count, mutation) => count + mutation.pendingCount);
 
   // ============================================================
   // INFINITE QUERIES
@@ -556,18 +587,25 @@ class QueryClient {
 
   /// Clear all caches
   void clear() {
+    _persistenceManager?.discardHydration();
     _queryCache.clear();
     _mutationCache.clear();
   }
 
-  /// Dispose the client
-  Future<void> dispose() async {
+  /// Wait for service setup and pending cache writes before closing storage.
+  Future<void> dispose() => _disposing ??= _dispose();
+
+  Future<void> _dispose() async {
     unmount();
+    final storage = _persistenceManager?.dispose();
 
     // Dispose services first (they may depend on caches)
+    if (_serviceTransition != null) await _serviceTransition;
     await _services?.disposeAll();
+    _services = null;
 
     _queryCache.dispose();
     _mutationCache.dispose();
+    await storage;
   }
 }

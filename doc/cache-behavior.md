@@ -1,4 +1,4 @@
-# Cache behavior in FluQuery 1.3.4
+# Cache behavior in FluQuery 1.4.0
 
 ## Give a result one identity
 
@@ -75,6 +75,8 @@ Before a local edit, call `client.cancelQueries(queryKey: key)` and then `client
 
 `useInfiniteQuery` and `getInfiniteQuery` use the same client lifecycle as ordinary queries. Use `getNextPageParam` and optionally `getPreviousPageParam` to return a cursor or null at the boundary. Repeated calls during a page request share the pending work. Wait for it to finish before requesting the opposite direction. `maxPages` trims pages and cursor history together. A full refetch rebuilds from the initial page. Check `pages` and `error` together when a later page fails. Prefix filters also match feeds. Disk hydration in this release covers ordinary queries.
 
+For an edit inside loaded pages, call `feed.updateItems<T>(items: ..., replace: ..., where: ..., update: ...)` on the result of `client.getInfiniteQuery`. Use pure callbacks that return new rows and preserve page metadata. The method returns the number of replacements and sends one notification if anything changed. Unchanged pages keep their identity. The operation preserves freshness, pending requests and existing page errors. Appends and prepends merge into the current pages. A full refetch replaces them. See the [order rollback](../tool/comparison/README.md#where-fluquery-helps-and-what-it-costs).
+
 ## Save changes safely
 
 The [optimistic task example](../example/lib/examples/optimistic_update/widgets/optimistic_todos_list.dart) and [its regression test](../example/test/optimistic_update_test.dart) show how to avoid losing a second edit.
@@ -85,6 +87,8 @@ The [optimistic task example](../example/lib/examples/optimistic_update/widgets/
 4. Decide when to invalidate related lists or summaries. Prevent a full refresh from replacing edits that are still pending.
 
 Both `mutate` and `mutateAsync` return futures that can fail. Handle errors at the call site or use `.ignore()` when callbacks already handle them. Automatic retries of writes require an API that tolerates repeated requests.
+
+When calls overlap, the mutation state reflects the latest submission. Each call still resolves its own future and runs its own callbacks. Use `pendingCount` on a mutation or `useIsMutating` across keys to count all pending work. Calling `reset()` clears the displayed result without cancelling the requests. If `onSuccess` throws, the caller receives the exception and `onSettled` still runs. FluQuery keeps the successful result and skips `onError` to avoid rolling back a confirmed save.
 
 ## Restore a saved read
 
@@ -109,11 +113,13 @@ The first registration determines the serializer and storage prefix for that key
 
 A successful fetch saves its data in the background. Direct `setQueryData` edits stay in memory unless you explicitly call `persistQuery`. With `persistErrors: true`, a refresh failure can store the existing data with an error status. Exceptions are never serialized. On restart the saved value is available without reviving the failure.
 
-`client.clear()` removes in-memory entries. `unpersistQuery(key)` uses the registered storage prefix. `clearPersistence()` clears the entire configured store, including other prefixes. Close storage when its owner is finished.
+`client.clear()` removes in-memory entries and discards staged or pending restoration. It leaves saved data on disk. `await client.unpersistQuery(key)` removes a saved entry using the registered prefix. `await client.clearPersistence()` clears the entire configured store, including other prefixes and registrations.
+
+One client orders saves and deletions for each storage key. Clearing the store waits for earlier saves. On sign-out, stop readers and writes for that session and await deletion if required. Call `await client.dispose()` before `await storage.close()` so pending writes can finish. Use a separate client per session. Cache storage is best effort, so keep critical writes in an application-owned durable store.
 
 ## Optional services
 
-An app that already has a dependency container can keep using it. For a small app, FluQuery also exposes `Service` and `StatefulService`.
+You can manage local state with a [widget scope](whole-app-state.md) or configure services on a client before starting the app.
 
 ```dart
 class Filters extends StatefulService<bool> {
@@ -131,7 +137,11 @@ await client.initServices((services) {
 final filters = await client.getServiceAsync<Filters>();
 ```
 
-In a hook widget use `useSelect<Filters, bool, bool>((value) => value)` to watch the flag and `useService<Filters>().toggle()` to change it. A factory produces a fresh instance per call. Inject its dependencies during construction or initialize it explicitly. See [the task manager](../example/lib/examples/task_manager/task_service.dart).
+In a hook widget use `useService<Filters>().useWatch()` to watch the flag and `useService<Filters>().toggle()` to change it. A factory produces a fresh instance per call. Inject its dependencies during construction or initialize it explicitly. See [the task manager](../example/lib/examples/task_manager/task_service.dart).
+
+## Upgrading from 1.3.4
+
+Existing query calls still work. The [service migration notes](whole-app-state.md#upgrading-from-134) cover selector behavior, scoped instances and storage.
 
 ## Upgrading from 1.3.3
 

@@ -1,31 +1,20 @@
+import '../service_key.dart';
 import '../service_ref.dart';
 
-/// Context for tracking service resolution state.
-///
-/// Provides circular dependency detection during service resolution.
+/// Constructor recursion is tracked by type and name, scoped to one owner.
 class ResolutionContext {
-  /// Services currently being resolved (for circular detection)
-  final Set<Type> _resolving = {};
+  final _constructing = <ServiceKey>{};
 
-  /// Whether we're currently in a resolution.
-  bool get isResolving => _resolving.isNotEmpty;
-
-  /// Check if a type is currently being resolved (circular dependency).
-  bool isCurrentlyResolving(Type type) => _resolving.contains(type);
-
-  /// Get the current resolution chain (for error messages).
-  List<Type> get chain => _resolving.toList();
-
-  /// Enter resolution of a service type.
-  void enter(Type type) {
-    if (_resolving.contains(type)) {
-      throw CircularDependencyException([..._resolving, type].toList());
+  T create<T>(ServiceKey key, T Function() build) {
+    if (!_constructing.add(key)) {
+      throw CircularDependencyException(
+        [..._constructing.map((k) => k.type), key.type],
+      );
     }
-    _resolving.add(type);
-  }
-
-  /// Exit resolution of a service type.
-  void exit(Type type) {
-    _resolving.remove(type);
+    try {
+      return build();
+    } finally {
+      _constructing.remove(key);
+    }
   }
 }

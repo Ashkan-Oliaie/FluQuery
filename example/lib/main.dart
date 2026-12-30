@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:fluquery_example/sdk_material.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:fluquery/fluquery.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import 'api/api_client.dart';
+import 'coffee.dart' show CoffeeApp;
+import 'examples/coffee/menu.dart' show DemoCafe;
 import 'examples/basic_query/basic_query_example.dart';
 import 'examples/mutation/mutation_example.dart';
 import 'examples/infinite_query/infinite_query_example.dart';
@@ -55,10 +59,14 @@ class _FluQueryExampleAppState extends State<FluQueryExampleApp> {
   Future<void> _initializeAsync() async {
     // Create and initialize the Hive CE persister
     // Data is stored in the app's documents directory
-    _persister =
+    final persister =
         widget.persister ?? HiveCePersister(boxName: 'fluquery_example_cache');
-    await _persister!.init();
-    if (!mounted) return;
+    await persister.init();
+    if (!mounted) {
+      await persister.close();
+      return;
+    }
+    _persister = persister;
 
     _queryClient = QueryClient(
       config: QueryClientConfig(
@@ -94,10 +102,14 @@ class _FluQueryExampleAppState extends State<FluQueryExampleApp> {
     });
   }
 
+  Future<void> _close() async {
+    await _queryClient?.dispose();
+    await _persister?.close();
+  }
+
   @override
   void dispose() {
-    _queryClient?.dispose();
-    _persister?.close();
+    unawaited(_close());
     super.dispose();
   }
 
@@ -139,8 +151,7 @@ class _ConfiguredApp extends HookWidget {
   @override
   Widget build(BuildContext context) {
     // Select config from ConfigService
-    final config =
-        useSelect<ConfigService, ConfigState, AppConfig?>((s) => s.config);
+    final config = useService<ConfigService>().useSelect((s) => s.config);
     final isDark = config?.theme != 'light';
 
     return MaterialApp(
@@ -256,12 +267,9 @@ class GlobalConfigBar extends HookWidget {
   Widget build(BuildContext context) {
     // Get service and select state
     final configService = useService<ConfigService>();
-    final config =
-        useSelect<ConfigService, ConfigState, AppConfig?>((s) => s.config);
-    final isLoading =
-        useSelect<ConfigService, ConfigState, bool>((s) => s.isLoading);
-    final isPaused =
-        useSelect<ConfigService, ConfigState, bool>((s) => s.isPaused);
+    final config = configService.useSelect((s) => s.config);
+    final isLoading = configService.useSelect((s) => s.isLoading);
+    final isPaused = configService.useSelect((s) => s.isPaused);
 
     final isDark = config?.theme != 'light';
     final accentColor = _getAccentColor(config?.accentColor ?? 'indigo');
@@ -689,7 +697,7 @@ class _ExamplesHomePageState extends State<ExamplesHomePage> {
                     ),
                     const SizedBox(height: 12),
                     Text(
-                      'Powerful async state management for Flutter',
+                      'Flutter state management with built-in server-state management and dependency injection.',
                       style: TextStyle(
                         fontSize: 16,
                         color: isDark ? Colors.white60 : Colors.black54,
@@ -713,6 +721,40 @@ class _ExamplesHomePageState extends State<ExamplesHomePage> {
               padding: const EdgeInsets.symmetric(horizontal: 24),
               sliver: SliverList(
                 delegate: SliverChildListDelegate([
+                  _ExampleCard(
+                    icon: Icons.local_cafe_outlined,
+                    title: 'Daybreak Coffee',
+                    description:
+                        'Try a cached menu, a shared cart and a checkout that recovers from a failed order.',
+                    color: const Color(0xFF0D9488),
+                    onTap: () {
+                      final cafe = DemoCafe();
+                      _navigate(
+                        context,
+                        CoffeeApp(
+                          menu: cafe,
+                          orders: cafe,
+                          onExit: () => Navigator.of(context).pop(),
+                        ),
+                      );
+                    },
+                  ),
+                  _ExampleCard(
+                    icon: Icons.view_module_rounded,
+                    title: 'Task Manager',
+                    description:
+                        'Filter tasks, undo edits and see which services own the state.',
+                    color: const Color(0xFFF59E0B),
+                    onTap: () => _navigate(context, const TaskManagerExample()),
+                  ),
+                  _ExampleCard(
+                    icon: Icons.category_rounded,
+                    title: 'Services',
+                    description:
+                        'Inject dependencies for sign-in and account sessions.',
+                    color: const Color(0xFF8B5CF6),
+                    onTap: () => _navigate(context, const ServicesExample()),
+                  ),
                   _ExampleCard(
                     icon: Icons.search,
                     title: 'Basic Query',
@@ -800,21 +842,6 @@ class _ExamplesHomePageState extends State<ExamplesHomePage> {
                         'Save query data to disk and restore on app restart',
                     color: const Color(0xFF0EA5E9),
                     onTap: () => _navigate(context, const PersistenceExample()),
-                  ),
-                  _ExampleCard(
-                    icon: Icons.category_rounded,
-                    title: 'Services',
-                    description: 'DI, auth flow, multi-tenant configurations',
-                    color: const Color(0xFF8B5CF6),
-                    onTap: () => _navigate(context, const ServicesExample()),
-                  ),
-                  _ExampleCard(
-                    icon: Icons.view_module_rounded,
-                    title: 'Task Manager',
-                    description:
-                        'Task manager with filtering, CRUD, and real-time sync',
-                    color: const Color(0xFFF59E0B),
-                    onTap: () => _navigate(context, const TaskManagerExample()),
                   ),
                   const SizedBox(height: 24),
                 ]),

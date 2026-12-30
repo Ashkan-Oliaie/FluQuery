@@ -26,6 +26,7 @@ abstract class Service {
   bool _isInitialized = false;
   bool _isDisposed = false;
   ServiceRef? _ref;
+  Future<void>? _disposing;
 
   bool get isInitialized => _isInitialized;
   bool get isDisposed => _isDisposed;
@@ -61,9 +62,12 @@ abstract class Service {
 
   Future<void> dispose() async {
     if (_isDisposed) return;
-    await onDispose();
-    _isDisposed = true;
-    _isInitialized = false;
+    try {
+      await (_disposing ??= onDispose());
+    } finally {
+      _isDisposed = true;
+      _isInitialized = false;
+    }
   }
 
   Future<void> reset() async => onReset();

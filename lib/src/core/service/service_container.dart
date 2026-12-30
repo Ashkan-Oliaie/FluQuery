@@ -2,537 +2,267 @@ import 'dart:async';
 
 import '../common/common.dart';
 import '../query/query.dart';
+import 'internal/internal.dart';
 import 'service.dart';
 import 'service_key.dart';
 import 'service_ref.dart';
-import 'internal/internal.dart';
 
-/// Container for managing service registration, resolution, and lifecycle.
-///
-/// [ServiceContainer] provides:
-/// - Service registration with factory functions
-/// - Lazy initialization by default
-/// - Automatic dependency resolution via [Service.ref]
-/// - Circular dependency detection
-/// - Lifecycle management (init, dispose, reset)
-///
-/// Example:
-/// ```dart
-/// final container = ServiceContainer(queryCache: queryCache);
-///
-/// // No need to pass ref - it's injected automatically!
-/// container
-///   ..register<LoggingService>((_) => LoggingService())
-///   ..register<ApiClient>((_) => ApiClient())
-///   ..register<AuthService>((_) => AuthService());
-///
-/// await container.initialize();
-///
-/// final auth = await container.get<AuthService>();
-/// ```
-///
-/// Services access dependencies via [Service.ref]:
-/// ```dart
-/// class AuthService extends Service {
-///   late final ApiClient _api;
-///
-///   @override
-///   Future<void> onInit() async {
-///     _api = await ref.get<ApiClient>();
-///   }
-/// }
-/// ```
+/// Owns services registered in one scope. Children share inherited singletons
+/// and can shadow individual registrations without modifying their parent.
 class ServiceContainer implements ServiceRef {
-  // ============================================================
-  // INTERNAL MODULES
-  // ============================================================
-
-  final ServiceRegistry _registry;
-  final LifecycleManager _lifecycle;
-  final ResolutionContext _resolution;
-
-  // ============================================================
-  // INSTANCE CACHES
-  // ============================================================
-
-  /// Instantiated singleton services
-  final Map<Type, Service> _instances = {};
-
-  /// Named singleton instances
-  final Map<Type, Map<String, Service>> _namedInstances = {};
-
-  // ============================================================
-  // CONFIGURATION
-  // ============================================================
-
-  final QueryCache _queryCache;
-  final DefaultQueryOptions _defaultOptions;
-  final ServiceContainer? _parent;
-
-  bool _isInitialized = false;
-
   ServiceContainer({
-    required QueryCache queryCache,
-    required DefaultQueryOptions defaultOptions,
+    required this.queryCache,
+    required this.defaultOptions,
     ServiceContainer? parent,
-  })  : _queryCache = queryCache,
-        _defaultOptions = defaultOptions,
-        _parent = parent,
-        _registry = ServiceRegistry(parent: parent?._registry),
-        _lifecycle = LifecycleManager(),
-        _resolution = ResolutionContext();
+  }) : _parent = parent;
 
-  /// Whether the container has been initialized.
-  bool get isInitialized => _isInitialized;
+  final QueryCache queryCache;
+  final DefaultQueryOptions defaultOptions;
+  final ServiceContainer? _parent;
+  final _registry = ServiceRegistry();
+  final _lifecycle = LifecycleManager();
+  final _resolution = ResolutionContext();
+  final _factoryResolution = ResolutionContext();
+  final _instances = <ServiceKey, Service>{};
+  Future<void>? _initializing;
+  Future<void>? _disposing;
+  bool _initialized = false;
 
-  /// Query cache for services that need it
-  QueryCache get queryCache => _queryCache;
+  bool get isInitialized => _initialized;
 
-  /// Default query options
-  DefaultQueryOptions get defaultOptions => _defaultOptions;
+  /// Locally owned, unnamed instances for inspection.
+  Iterable<Service> get instances => _instances.entries
+      .where((entry) => !entry.key.isNamed)
+      .map((entry) => entry.value);
 
-  // ============================================================
-  // DEVTOOLS INSPECTION (read-only access for debugging)
-  // ============================================================
-
-  /// All instantiated singleton services (for devtools inspection)
-  Iterable<Service> get instances => _instances.values;
-
-  /// All named service instances by type (for devtools inspection)
-  Map<Type, Map<String, Service>> get namedInstances =>
-      Map.unmodifiable(_namedInstances);
-
-  /// Count of registered singletons
-  int get registeredCount => _registry.singletonCount;
-
-  /// Count of registered factories
-  int get factoryCount => _registry.factoryCount;
-
-  // ============================================================
-  // REGISTRATION (delegates to ServiceRegistry)
-  // ============================================================
-
-  /// Register a singleton service with a factory function.
-  ///
-  /// The factory creates the service instance. Services can access
-  /// dependencies via [Service.ref] in [Service.onInit].
-  ///
-  /// [lazy] controls whether the service is created on first access (default)
-  /// or during [initialize()].
-  ///
-  /// Example:
-  /// ```dart
-  /// container.register<AuthService>((_) => AuthService());
-  /// container.register<StartupService>((_) => StartupService(), lazy: false);
-  /// ```
-  void register<T extends Service>(
-    ServiceFactory<T> factory, {
-    bool lazy = true,
-  }) {
-    _registry.registerSingleton<T>(factory, lazy: lazy);
+  /// Locally owned, named instances grouped by type.
+  Map<Type, Map<String, Service>> get namedInstances {
+    final result = <Type, Map<String, Service>>{};
+    for (final entry in _instances.entries) {
+      final key = entry.key;
+      if (key.name != null) {
+        (result[key.type] ??= {})[key.name!] = entry.value;
+      }
+    }
+    return Map.unmodifiable(result);
   }
 
-  /// Register a named singleton.
-  ///
-  /// Allows multiple instances of the same type with different names.
-  /// Useful for multi-tenant apps, feature flags, or A/B testing.
-  ///
-  /// Example:
-  /// ```dart
-  /// container.registerNamed<ApiClient>('prod', (ref) => ApiClient(prodUrl));
-  /// container.registerNamed<ApiClient>('staging', (ref) => ApiClient(stagingUrl));
-  ///
-  /// final prodApi = await container.get<ApiClient>(name: 'prod');
-  /// final stagingApi = await container.get<ApiClient>(name: 'staging');
-  /// ```
-  void registerNamed<T extends Service>(
-    String name,
-    ServiceFactory<T> factory, {
-    bool lazy = true,
-  }) {
-    _registry.registerNamedSingleton<T>(name, factory, lazy: lazy);
+  int get registeredCount =>
+      _registry.singletons.length + (_parent?.registeredCount ?? 0);
+  int get factoryCount =>
+      _registry.factories.length + (_parent?.factoryCount ?? 0);
+
+  /// Register a singleton. Eager services finish setup during [initialize].
+  void register<T extends Service>(ServiceFactory<T> factory,
+      {bool lazy = true}) {
+    _registry.register(
+        ServiceKey(T), ServiceRegistration<T>(factory: factory, lazy: lazy));
   }
 
-  /// Register a factory that creates a NEW instance on every call.
-  ///
-  /// Unlike [register], factory instances are NOT cached.
-  /// Use for request-scoped objects, form validators, etc.
-  ///
-  /// Factory instances are NOT auto-initialized or auto-disposed.
-  ///
-  /// Example:
-  /// ```dart
-  /// container.registerFactory<HttpRequest>((ref) => HttpRequest());
-  ///
-  /// final req1 = container.create<HttpRequest>(); // New instance
-  /// final req2 = container.create<HttpRequest>(); // Different instance
-  /// ```
-  void registerFactory<T extends Service>(
-    ServiceFactory<T> factory, {
-    String? name,
-  }) {
-    if (name != null) {
-      _registry.registerNamedFactory<T>(name, factory);
+  /// Register an independent singleton under [name].
+  void registerNamed<T extends Service>(String name, ServiceFactory<T> factory,
+      {bool lazy = true}) {
+    _registry.register(ServiceKey(T, name),
+        ServiceRegistration<T>(factory: factory, lazy: lazy));
+  }
+
+  /// Supply a plain Dart dependency by its contract. The caller retains
+  /// ownership. Retrieve it in constructors with `ref.read<MyInterface>()`.
+  void bind<T extends Object>(T value, {String? name}) {
+    if (name == null) {
+      register<_Binding<T>>((_) => _Binding(value));
     } else {
-      _registry.registerFactory<T>(factory);
+      registerNamed<_Binding<T>>(name, (_) => _Binding(value));
     }
   }
 
-  /// Unregister a service.
-  ///
-  /// If the service is instantiated, it will be disposed first.
+  /// Create a fresh instance per [create] call. The caller initializes and
+  /// disposes factory instances.
+  void registerFactory<T extends Service>(ServiceFactory<T> factory,
+      {String? name}) {
+    _registry.register(
+        ServiceKey(T, name), ServiceRegistration<T>(factory: factory),
+        factory: true);
+  }
+
+  /// Remove a local singleton registration and dispose its instance.
   Future<void> unregister<T extends Service>({String? name}) async {
-    if (name != null) {
-      final instance = _namedInstances[T]?.remove(name);
-      if (instance != null) {
-        await _lifecycle.dispose(instance);
-      }
-      _registry.unregisterNamedSingleton<T>(name);
-    } else {
-      final instance = _instances.remove(T);
-      if (instance != null) {
-        await _lifecycle.dispose(instance);
-      }
-      _registry.unregisterSingleton<T>();
-    }
+    _registry.singletons.remove(ServiceKey(T, name));
+    await dispose<T>(name: name);
   }
 
-  // ============================================================
-  // RESOLUTION (ServiceRef implementation)
-  // ============================================================
+  ServiceContainer _owner(ServiceKey key) {
+    if (_registry.singletons.containsKey(key)) return this;
+    if (_parent != null) return _parent._owner(key);
+    throw ServiceNotFoundException(key.type, name: key.name);
+  }
 
-  /// Get a singleton service and wait for initialization (async).
-  ///
-  /// This is the primary method for accessing services. It:
-  /// - Creates the service lazily if not already instantiated
-  /// - Waits for [Service.onInit()] to complete
-  /// - Handles concurrent access safely
+  Service _resolve(ServiceKey key) {
+    final existing = _instances[key];
+    if (existing != null && !existing.isDisposed) return existing;
+    final registration = _registry.singletons[key]!;
+    return _instances[key] =
+        _resolution.create(key, () => registration.factory(this)..setRef(this));
+  }
+
+  /// Resolve and wait for async initialization in the registration's scope.
   @override
   Future<T> get<T extends Service>({String? name}) async {
-    final service = _resolveSync<T>(name: name);
-
-    // If container not initialized, service will be initialized during container.initialize()
-    if (!_isInitialized) {
-      return service;
-    }
-
-    // If already initialized, return immediately
-    if (service.isInitialized) {
-      return service;
-    }
-
-    // Initialize with lock (handles concurrent calls)
     final key = ServiceKey(T, name);
-    await _lifecycle.initializeWithLock(key, service);
+    final owner = _owner(key);
+    final service = owner._resolve(key) as T;
+    await owner._lifecycle.initializeWithLock(key, service);
     return service;
   }
 
-  /// Get a singleton service synchronously WITHOUT waiting for initialization.
-  ///
-  /// ⚠️ Use only when you know the service is already initialized
-  /// or the service has no async initialization.
+  /// Synchronous reads do not wait for async setup. Register services with
+  /// asynchronous prerequisites eagerly or await [get] before reading them.
   @override
   T getSync<T extends Service>({String? name}) {
-    final service = _resolveSync<T>(name: name);
-
-    // Start initialization in background if container is initialized
-    if (_isInitialized && !service.isInitialized) {
-      final key = ServiceKey(T, name);
-      _lifecycle.initializeWithLock(key, service).catchError((e, st) {
-        FluQueryLogger.error('Async initialization failed for $T: $e', e, st);
+    final key = ServiceKey(T, name);
+    final owner = _owner(key);
+    final service = owner._resolve(key) as T;
+    if ((owner._initialized || owner._initializing != null) &&
+        !service.isInitialized) {
+      owner._lifecycle
+          .initializeWithLock(key, service, background: true)
+          .catchError((Object error, StackTrace stack) {
+        FluQueryLogger.error(
+            'Async initialization failed for $key', error, stack);
       });
     }
-
     return service;
   }
 
-  /// Internal synchronous resolution.
-  T _resolveSync<T extends Service>({String? name}) {
-    if (name != null) {
-      return _resolveNamed<T>(name);
-    }
-    return _resolveUnnamed<T>();
-  }
+  ServiceRegistration? _factory(ServiceKey key) =>
+      _registry.factories[key] ?? _parent?._factory(key);
 
-  T _resolveUnnamed<T extends Service>() {
-    // Check if already instantiated
-    final existing = _instances[T];
-    if (existing != null) {
-      if (existing.isDisposed) {
-        _instances.remove(T);
-        FluQueryLogger.debug('Recreating disposed service: $T');
-      } else {
-        return existing as T;
-      }
-    }
-
-    // Check if registered
-    final registration = _registry.getSingletonRegistration<T>();
-    if (registration == null) {
-      if (_parent != null) {
-        return _parent._resolveUnnamed<T>();
-      }
-      throw ServiceNotFoundException(T);
-    }
-
-    // Create with circular dependency detection
-    _resolution.enter(T);
-
-    try {
-      final service = registration.factory(this);
-      service.setRef(this); // Inject container reference
-      _instances[T] = service;
-      return service;
-    } finally {
-      _resolution.exit(T);
-    }
-  }
-
-  T _resolveNamed<T extends Service>(String name) {
-    // Check if already instantiated
-    final existing = _namedInstances[T]?[name];
-    if (existing != null) {
-      if (existing.isDisposed) {
-        _namedInstances[T]?.remove(name);
-        FluQueryLogger.debug('Recreating disposed named service: $T($name)');
-      } else {
-        return existing as T;
-      }
-    }
-
-    // Check if registered
-    final registration = _registry.getNamedSingletonRegistration<T>(name);
-    if (registration == null) {
-      if (_parent != null) {
-        return _parent._resolveNamed<T>(name);
-      }
-      throw ServiceNotFoundException(T, name: name);
-    }
-
-    // Create with resolution tracking
-    _resolution.enter(T);
-
-    try {
-      final service = registration.factory(this);
-      service.setRef(this); // Inject container reference
-      _namedInstances.putIfAbsent(T, () => {})[name] = service;
-
-      // Start initialization if container is initialized
-      if (_isInitialized && !service.isInitialized) {
-        final serviceKey = ServiceKey(T, name);
-        _lifecycle.initializeWithLock(serviceKey, service).catchError((e, st) {
-          FluQueryLogger.error(
-              'Async initialization failed for $T($name): $e', e, st);
-        });
-      }
-
-      return service;
-    } finally {
-      _resolution.exit(T);
-    }
-  }
-
-  /// Create a NEW instance from a factory registration.
   @override
   T create<T extends Service>({String? name}) {
-    ServiceRegistration<T>? registration;
-
-    if (name != null) {
-      registration = _registry.getNamedFactoryRegistration<T>(name);
-    } else {
-      registration = _registry.getFactoryRegistration<T>();
-    }
-
+    final key = ServiceKey(T, name);
+    final registration = _factory(key);
     if (registration == null) {
-      if (_parent != null) {
-        return _parent.create<T>(name: name);
-      }
-      final identifier = name != null ? '$T($name)' : T.toString();
       throw ServiceNotFoundException(T,
-          message: 'Factory $identifier is not registered.');
+          name: name, message: 'Factory $key is not registered.');
     }
-
-    final service = registration.factory(this);
-    service.setRef(this); // Inject container reference
-    return service;
+    return _factoryResolution.create(
+        key, () => (registration.factory(this)..setRef(this)) as T);
   }
 
-  /// Check if a service is registered.
   @override
   bool has<T extends Service>({String? name}) {
-    if (name != null) {
-      return _registry.hasNamed<T>(name);
-    }
-    return _registry.has<T>();
+    final key = ServiceKey(T, name);
+    return _registry.singletons.containsKey(key) ||
+        _registry.factories.containsKey(key) ||
+        (_parent?.has<T>(name: name) ?? false);
   }
 
-  /// Check if a service is instantiated.
   bool isInstantiated<T extends Service>({String? name}) {
-    if (name != null) {
-      return _namedInstances[T]?.containsKey(name) == true;
+    final key = ServiceKey(T, name);
+    if (_registry.singletons.containsKey(key)) {
+      return _instances.containsKey(key);
     }
-    return _instances.containsKey(T);
+    return _parent?.isInstantiated<T>(name: name) ?? false;
   }
 
-  // ============================================================
-  // LIFECYCLE
-  // ============================================================
-
-  /// Initialize the container and all eager (non-lazy) services.
-  ///
-  /// Call this after all services are registered, typically during app startup.
-  Future<void> initialize() async {
-    if (_isInitialized) return;
-
-    // Instantiate and init all eager services
-    for (final entry in _registry.eagerRegistrations) {
-      final service = _getByType(entry.key);
-      await _lifecycle.initializeWithLock(ServiceKey(entry.key), service);
+  /// Wait for eager and already resolved local services. Concurrent callers
+  /// share startup, including dependencies requested by onInit.
+  Future<void> initialize() {
+    if (_initialized) return Future.value();
+    if (_initializing != null) return _initializing!;
+    if (_instances.isEmpty && _registry.eager.isEmpty) {
+      _initialized = true;
+      return Future.value();
     }
-
-    // Init any already-instantiated lazy services
-    for (final entry in _instances.entries) {
-      if (!entry.value.isInitialized) {
-        await _lifecycle.initializeWithLock(ServiceKey(entry.key), entry.value);
-      }
-    }
-
-    _isInitialized = true;
-    FluQueryLogger.info(
-        'ServiceContainer initialized with ${_instances.length} services');
+    final ready = Completer<void>();
+    _initializing = ready.future;
+    ready.complete(_start().whenComplete(() => _initializing = null));
+    return ready.future;
   }
 
-  /// Get a service by runtime type (for eager initialization).
-  Service _getByType(Type type) {
-    final existing = _instances[type];
-    if (existing != null) return existing;
-
-    final registration = _registry.getSingletonRegistrationByType(type);
-    if (registration == null) {
-      if (_parent != null) {
-        return _parent._getByType(type);
-      }
-      throw ServiceNotFoundException(type);
+  Future<void> _start() async {
+    for (final key in {..._registry.eager, ..._instances.keys}) {
+      await _lifecycle.initializeWithLock(key, _resolve(key));
     }
-
-    final service = registration.factory(this);
-    service.setRef(this); // Inject container reference
-    _instances[type] = service;
-    return service;
+    _initialized = true;
   }
 
-  /// Dispose a specific service.
+  /// Dispose a local service. Inherited instances belong to their parent.
   Future<void> dispose<T extends Service>({String? name}) async {
-    if (name != null) {
-      final instance = _namedInstances[T]?.remove(name);
-      if (instance != null) {
-        await _lifecycle.dispose(instance);
-      }
-    } else {
-      final instance = _instances.remove(T);
-      if (instance != null) {
-        await _lifecycle.dispose(instance);
-      }
+    final key = ServiceKey(T, name);
+    final instance = _instances[key];
+    if (instance == null) return;
+    await _lifecycle.settle(instance);
+    if (identical(_instances[key], instance)) {
+      _instances.remove(key);
+      await instance.dispose();
     }
   }
 
-  /// Dispose all services and clear the container.
-  Future<void> disposeAll() async {
-    // Wait for any pending initializations
-    await _lifecycle.waitForPendingInitializations();
+  /// Dispose local services in reverse creation order.
+  Future<void> disposeAll() =>
+      _disposing ??= _disposeAll().whenComplete(() => _disposing = null);
 
-    // Dispose regular services in reverse order (LIFO)
-    final services = _instances.values.toList().reversed;
-    for (final service in services) {
+  Future<void> _disposeAll() async {
+    await _initializing?.catchError((_) {});
+    await _lifecycle.waitForPendingInitializations();
+    for (final service in _instances.values.toList().reversed) {
       try {
         await service.dispose();
-      } catch (e) {
-        FluQueryLogger.error('Error disposing ${service.runtimeType}: $e');
+      } catch (error, stack) {
+        FluQueryLogger.error(
+            'Error disposing ${service.runtimeType}', error, stack);
       }
     }
-
-    // Dispose named services
-    for (final typeMap in _namedInstances.values) {
-      for (final service in typeMap.values) {
-        try {
-          await service.dispose();
-        } catch (e) {
-          FluQueryLogger.error('Error disposing ${service.runtimeType}: $e');
-        }
-      }
-    }
-
-    // Clear everything
     _instances.clear();
-    _namedInstances.clear();
-    _lifecycle.clear();
-    _isInitialized = false;
-
-    FluQueryLogger.info('ServiceContainer disposed');
+    _initialized = false;
   }
 
-  /// Reset a specific service.
+  /// Reset or dispose a local service, leaving its registration in place.
   Future<void> reset<T extends Service>(
       {String? name, bool recreate = false}) async {
-    final Service? instance;
-    if (name != null) {
-      instance = _namedInstances[T]?[name];
-    } else {
-      instance = _instances[T];
-    }
-
+    if (recreate) return dispose<T>(name: name);
+    final instance = _instances[ServiceKey(T, name)];
     if (instance == null) return;
-
-    if (recreate) {
-      await _lifecycle.dispose(instance);
-      if (name != null) {
-        _namedInstances[T]?.remove(name);
-      } else {
-        _instances.remove(T);
-      }
-      // Will be lazily recreated on next access
-    } else {
-      await _lifecycle.reset(instance);
-    }
+    await _lifecycle.settle(instance);
+    await instance.reset();
   }
 
-  /// Reset all services.
   Future<void> resetAll({bool recreate = false}) async {
     if (recreate) {
       await disposeAll();
-    } else {
-      for (final service in _instances.values) {
-        try {
-          await service.reset();
-        } catch (e) {
-          FluQueryLogger.error('Error resetting ${service.runtimeType}: $e');
-        }
+      await initialize();
+      return;
+    }
+    for (final service in _instances.values.toList()) {
+      await _lifecycle.settle(service);
+      try {
+        await service.reset();
+      } catch (error, stack) {
+        FluQueryLogger.error(
+            'Error resetting ${service.runtimeType}', error, stack);
       }
-      for (final typeMap in _namedInstances.values) {
-        for (final service in typeMap.values) {
-          try {
-            await service.reset();
-          } catch (e) {
-            FluQueryLogger.error('Error resetting ${service.runtimeType}: $e');
-          }
-        }
-      }
-      FluQueryLogger.info('All services reset');
     }
   }
 
-  // ============================================================
-  // SCOPING
-  // ============================================================
+  /// A child can supply a fake or a feature-local controller. Its inherited
+  /// singletons continue resolving their dependencies in the original scope.
+  ServiceContainer createScope() => ServiceContainer(
+      queryCache: queryCache, defaultOptions: defaultOptions, parent: this);
+}
 
-  /// Create a scoped child container.
-  ///
-  /// Scoped containers inherit registrations from parent but can override them.
-  ServiceContainer createScope() {
-    return ServiceContainer(
-      queryCache: _queryCache,
-      defaultOptions: _defaultOptions,
-      parent: this,
-    );
+// The wrapper participates in lookup without taking ownership of its value.
+class _Binding<T extends Object> extends Service {
+  _Binding(this.value);
+  final T value;
+}
+
+/// Read plain dependencies bound with [ServiceContainer.bind].
+extension ServiceBindings on ServiceRef {
+  T read<T extends Object>({String? name}) {
+    if (!has<_Binding<T>>(name: name)) {
+      throw ServiceNotFoundException(T, name: name);
+    }
+    return getSync<_Binding<T>>(name: name).value;
   }
 }

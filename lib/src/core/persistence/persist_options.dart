@@ -35,8 +35,9 @@ class PersistOptions<TData> {
   /// Key prefix for namespacing persisted queries.
   /// Useful for multi-tenant apps or feature isolation.
   ///
-  /// Example: With keyPrefix 'user_123', query ['todos'] becomes
-  /// persisted under 'user_123:todos' internally.
+  /// With the prefix `user_123`, the storage key for `['todos']` is
+  /// `user_123:["todos"]`. Include the account ID in the query key as well
+  /// when different accounts share an in-memory cache.
   final String? keyPrefix;
 
   /// Whether to remove persisted data if deserialization fails.

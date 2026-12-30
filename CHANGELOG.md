@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-30
+
+FluQuery now covers app state, server-state management and dependency injection in one Flutter library. Start with **Daybreak Coffee** in the example gallery to see the three work together.
+
+### Added
+
+- Own app, session or route services with `ServiceScope`. Inject plain Dart contracts through `bind` and `ref.read`, and override dependencies in a child scope.
+- Subscribe with `service.useWatch()`, `service.useSelect()` or the `ServiceSelector` widget. Observe transitions with `service.useListener()` and derive values across services with `ComputedState`.
+- Restore local state and serialize writes with `PersistedService` and an application-provided `StateStorage`.
+- Edit matching rows in loaded pages with `InfiniteQuery.updateItems`. In-flight page appends and prepends preserve those edits.
+- Try a standalone coffee shop, a scoped task manager and an updated five-library order queue. See the [whole-app guide](https://github.com/Ashkan-Oliaie/FluQuery/blob/main/doc/whole-app-state.md).
+
+### Fixed
+
+- Re-evaluate selectors when captured inputs change. Detach listeners when readers change services or leave the tree. Missing items return null while selector errors now surface.
+- Share parent singletons and pending initialization across child scopes. Detect circular dependencies across asynchronous startup, clean up failed setup and dispose replaced service containers.
+- Keep the last working services when overlapping replacements fail. Wait for startup and pending storage writes on disposal. Save changes made by listeners during state restoration.
+- Order cache writes and deletions per storage key. Discard stale hydration results on clear so a delayed read cannot restore an earlier session.
+- Keep the latest mutation result visible while tracking every pending submission. Run callbacks with their own results and avoid rolling back a confirmed save when a success callback throws.
+- Require `platform` 3.1.0 or newer within the 3.x series so minimum dependency resolution works on Dart 3.
+
 ## [1.3.4] - 2026-12-30
 
 ### Fixed

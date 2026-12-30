@@ -1,5 +1,5 @@
 name: fluquery_example
-description: Example app demonstrating FluQuery features
+description: Flutter examples of app state, server-state management and dependency injection with FluQuery.
 publish_to: 'none'
 
 environment:

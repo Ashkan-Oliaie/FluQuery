@@ -1,9 +1,17 @@
-/// FluQuery shares server data between Flutter widgets and Dart callers.
+/// A complete Flutter state management library with built-in server-state
+/// management and dependency injection.
 ///
-/// A [QueryClient] caches results by key. Read them with [useQuery] or
-/// [QueryBuilder], and invalidate matching keys after a successful write.
-/// Optional persistence restores cached reads. Applications supply their own
-/// optimistic rollback and offline write policies.
+/// Give each feature a lifetime with [ServiceScope]. Use
+/// [ServiceContainer.bind] to supply plain Dart interfaces and
+/// [ServiceContainer.register] to create services the scope will dispose.
+///
+/// Manage shared app state with [StatefulService], derive values with
+/// [ComputedState] and rebuild selected parts of a view with [ServiceSelector]
+/// or [ServiceHooks.useSelect].
+///
+/// Share server reads by key with [QueryClient], [useQuery] and [QueryBuilder].
+/// Use [useInfiniteQuery] for pagination and [useMutation] for writes.
+/// Your app chooses how to roll back optimistic edits and resolve conflicts.
 library;
 
 // Core modules (using barrel exports)
@@ -16,6 +24,7 @@ export 'src/core/query_client.dart';
 
 // Widgets
 export 'src/widgets/query_client_provider.dart';
+export 'src/widgets/service_scope.dart';
 export 'src/widgets/query_builder.dart';
 
 // Hooks

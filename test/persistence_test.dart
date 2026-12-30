@@ -1453,12 +1453,11 @@ void main() {
           ),
         ]);
 
-        // Should have one of them (last write wins at storage level)
+        // A later write to the same key cannot be overtaken.
         final hash = QueryKeyUtils.hashKey(['concurrent']);
         final restored = await persister.restoreQuery(hash);
         expect(restored, isNotNull);
-        // The exact value depends on execution order, but it should be valid
-        expect((restored!.serializedData as List).first['id'], isIn([1, 2, 3]));
+        expect((restored!.serializedData as List).first['id'], 3);
       });
     });
   });

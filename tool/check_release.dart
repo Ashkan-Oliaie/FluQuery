@@ -21,16 +21,22 @@ void main() {
         'Check the manifest, README, changelog and release tag for $version.');
   }
 
-  // Every Dart block in the README must come from the tested quick start.
+  // Every README example comes from a file exercised by example tests.
   String normalize(String code) =>
       code.trim().split('\n').map((line) => line.trimLeft()).join('\n');
 
-  final source = normalize(read('example/lib/quick_start.dart'));
+  final sources = [
+    'example/lib/coffee.dart',
+    'example/lib/quick_start.dart',
+    'example/lib/examples/coffee/screens.dart',
+    'example/lib/examples/coffee/services.dart',
+  ].map(read).map(normalize).toList();
   final snippets = RegExp(r'```dart\n([\s\S]*?)\n```').allMatches(readme);
   if (snippets.isEmpty ||
-      snippets.any((match) => !source.contains(normalize(match.group(1)!)))) {
+      snippets.any((match) => !sources
+          .any((source) => source.contains(normalize(match.group(1)!))))) {
     throw StateError(
-        'Sync the README examples with example/lib/quick_start.dart.');
+        'Sync the README examples with the tested quick start and coffee app.');
   }
   stdout.writeln(
       'Verified FluQuery $version and ${snippets.length} Dart snippets.');

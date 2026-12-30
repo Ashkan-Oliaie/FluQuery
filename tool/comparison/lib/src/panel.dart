@@ -94,7 +94,7 @@ extension on StackType {
 
   String get rollback => switch (this) {
     StackType.fluquery =>
-      'onError restores one cache key from the snapshot returned by onMutate.',
+      'onError uses updateItems to restore the row saved by onMutate.',
     StackType.bloc =>
       'The event handler emits a copy of the latest list with one row restored.',
     StackType.provider =>

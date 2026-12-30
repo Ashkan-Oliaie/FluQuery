@@ -147,6 +147,7 @@ class InfiniteQuery<TData, TError, TPageParam> {
       queryKey: queryKey,
       queryHash: 'infinite:$queryHash',
       options: _queryOptions(_options),
+      prepareResult: _commitPage,
       onUpdate: cache?.notifyUpdate,
       isOnline: () => cache?.isOnline ?? true,
       initialState: initialState == null
@@ -249,8 +250,8 @@ class InfiniteQuery<TData, TError, TPageParam> {
     _direction = direction;
     final options = _options;
     final current = state;
-    final pages = direction == 0 ? <TData>[] : [...current.pages];
-    final params = direction == 0 ? <TPageParam?>[] : [...current.pageParams];
+    final pages = current.pages;
+    final params = current.pageParams;
     final previous = direction < 0;
     final cursor = direction == 0
         ? options.initialPageParam
@@ -259,7 +260,7 @@ class InfiniteQuery<TData, TError, TPageParam> {
                 ?.call(pages.first, pages, params.first, params)
             : options.getNextPageParam
                 ?.call(pages.last, pages, params.last, params);
-    if (direction != 0 && cursor == null) return current;
+    if (direction != 0 && cursor == null) return _entry.state.data ?? current;
 
     final data = await options.queryFn(QueryFnContext(
       queryKey: queryKey,
@@ -269,8 +270,19 @@ class InfiniteQuery<TData, TError, TPageParam> {
     if (context.signal?.isCancelled == true) {
       throw const QueryCancelledException();
     }
-    pages.insert(previous ? 0 : pages.length, data);
-    params.insert(previous ? 0 : params.length, cursor);
+    return InfiniteQueryState(pages: [data], pageParams: [cursor]);
+  }
+
+  InfiniteQueryState<TData, TError, TPageParam> _commitPage(
+      InfiniteQueryState<TData, TError, TPageParam> incoming) {
+    final current = _entry.state.data;
+    if (identical(current, incoming) || incoming.pages.isEmpty) return incoming;
+    final options = _options;
+    final previous = _direction < 0;
+    final pages = <TData>[if (_direction != 0) ...?current?.pages];
+    final params = <TPageParam?>[if (_direction != 0) ...?current?.pageParams];
+    pages.insert(previous ? 0 : pages.length, incoming.pages.single);
+    params.insert(previous ? 0 : params.length, incoming.pageParams.single);
     final limit = options.maxPages;
     if (limit != null && pages.length > limit) {
       final start = previous ? limit : 0;
@@ -289,6 +301,42 @@ class InfiniteQuery<TData, TError, TPageParam> {
           null,
       status: QueryStatus.success,
     );
+  }
+
+  /// Replace matching rows in the latest loaded pages, notifying readers
+  /// once. Return the number of replacements. Pages without changes retain
+  /// their identity. The callbacks must be pure and preserve cursor metadata.
+  ///
+  /// An append or prepend merges with these edits. A full refetch replaces
+  /// pages, so cancel a conflicting refresh before an optimistic update.
+  int updateItems<TItem>({
+    required List<TItem> Function(TData page) items,
+    required TData Function(TData page, List<TItem> rows) replace,
+    required bool Function(TItem item) where,
+    required TItem Function(TItem item) update,
+  }) {
+    final current = _entry.state.data;
+    if (current == null) return 0;
+    List<TData>? pages;
+    var changes = 0;
+    for (var i = 0; i < current.pages.length; i++) {
+      final page = current.pages[i];
+      final rows = items(page);
+      List<TItem>? edited;
+      for (var j = 0; j < rows.length; j++) {
+        final row = rows[j];
+        if (!where(row)) continue;
+        final next = update(row);
+        if (identical(row, next)) continue;
+        (edited ??= List<TItem>.of(rows))[j] = next;
+        changes++;
+      }
+      if (edited != null) {
+        (pages ??= List<TData>.of(current.pages))[i] = replace(page, edited);
+      }
+    }
+    if (pages != null) _entry.patchData(current.copyWith(pages: pages));
+    return changes;
   }
 
   Future<List<TData>> _fetch(int direction, {bool force = false}) async {
