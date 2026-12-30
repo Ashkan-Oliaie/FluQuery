@@ -39,6 +39,7 @@ class QuerySnapshot {
   });
 
   factory QuerySnapshot.fromQuery(Query query, {bool isPersisted = false}) {
+    final data = query.state.rawData;
     return QuerySnapshot(
       queryKey: query.queryKey,
       queryHash: query.queryHash,
@@ -51,7 +52,7 @@ class QuerySnapshot {
       dataUpdatedAt: query.state.dataUpdatedAt,
       fetchFailureCount: query.state.fetchFailureCount,
       error: query.state.rawError,
-      data: query.state.rawData,
+      data: data is InfiniteQueryState ? data.pages : data,
       isPersisted: isPersisted,
     );
   }
@@ -90,7 +91,8 @@ class MutationSnapshot {
 
   factory MutationSnapshot.fromMutation(Mutation mutation) {
     return MutationSnapshot(
-      mutationKey: mutation.hashCode.toString(),
+      mutationKey:
+          mutation.options.mutationKey?.join(' / ') ?? mutation.mutationId,
       status: mutation.state.status,
       isPending: mutation.state.isPending,
       error: mutation.state.rawError,
@@ -156,6 +158,7 @@ class DevtoolsController extends ChangeNotifier {
   final QueryClient client;
 
   StreamSubscription? _cacheSubscription;
+  StreamSubscription? _mutationSubscription;
   Timer? _refreshTimer;
 
   List<QuerySnapshot> _queries = [];
@@ -177,6 +180,8 @@ class DevtoolsController extends ChangeNotifier {
   void _initialize() {
     // Subscribe to cache events
     _cacheSubscription = client.queryCache.events.listen((_) => refresh());
+    _mutationSubscription =
+        client.mutationCache.events.listen((_) => refresh());
 
     // Periodic refresh for age/stale updates
     _refreshTimer =
@@ -327,7 +332,9 @@ class DevtoolsController extends ChangeNotifier {
     final query = client.queryCache.getByHash(snapshot.queryHash);
     if (query != null) {
       query.invalidate();
-      if (query.hasObservers) {
+      if (query.hasObservers &&
+          !query.isDisabled &&
+          query.options?.queryFn != null) {
         await query.fetch(forceRefetch: true);
       }
     }
@@ -372,6 +379,7 @@ class DevtoolsController extends ChangeNotifier {
   @override
   void dispose() {
     _cacheSubscription?.cancel();
+    _mutationSubscription?.cancel();
     _refreshTimer?.cancel();
     super.dispose();
   }

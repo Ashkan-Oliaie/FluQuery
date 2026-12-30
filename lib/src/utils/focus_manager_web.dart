@@ -1,7 +1,6 @@
-// Web-specific focus listener implementation
-// ignore_for_file: avoid_web_libraries_in_flutter, deprecated_member_use
-import 'dart:html' as html;
 import 'dart:async';
+
+import 'package:web/web.dart' as web;
 
 /// Initialize web focus listener
 /// Returns an object that can be used to dispose the listener
@@ -13,8 +12,8 @@ Object initWebFocusListener({
 
   // Listen to visibility changes
   subscriptions.add(
-    html.document.onVisibilityChange.listen((_) {
-      if (html.document.visibilityState == 'visible') {
+    web.document.onVisibilityChange.listen((_) {
+      if (web.document.visibilityState == 'visible') {
         onFocus();
       } else {
         onBlur();
@@ -23,8 +22,12 @@ Object initWebFocusListener({
   );
 
   // Listen to window focus/blur
-  subscriptions.add(html.window.onFocus.listen((_) => onFocus()));
-  subscriptions.add(html.window.onBlur.listen((_) => onBlur()));
+  subscriptions.add(web.EventStreamProviders.focusEvent
+      .forTarget(web.window)
+      .listen((_) => onFocus()));
+  subscriptions.add(web.EventStreamProviders.blurEvent
+      .forTarget(web.window)
+      .listen((_) => onBlur()));
 
   return subscriptions;
 }

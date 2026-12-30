@@ -33,7 +33,7 @@ class InfoBanner extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Toggle items to see instant UI updates. If the server fails, changes are automatically rolled back.',
+                  'Toggle two tasks. Each row saves independently. If one save fails, this example restores just that row.',
                   style: TextStyle(
                     color: isDark ? Colors.white60 : Colors.black54,
                     fontSize: 12,

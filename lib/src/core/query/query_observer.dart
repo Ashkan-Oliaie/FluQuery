@@ -83,12 +83,22 @@ class QueryResult<TData, TError> {
 
   /// Create from query
   static QueryResult<TData, TError> fromQuery<TData, TError>(
-    Query<TData, TError> query,
-  ) {
+    Query<TData, TError> query, {
+    PlaceholderData<TData>? placeholder,
+    bool? throwOnError,
+  }) {
     final state = query.state;
 
     // Use rawData/rawError to bypass type checking which fails on web with erased generics
-    final Object? rawData = state.rawData;
+    final fallback = state.isPending && !state.hasData
+        ? switch (placeholder) {
+            PlaceholderValue<TData> value => value.value,
+            PlaceholderFromCache<TData> value =>
+              value.selector?.call(query.queryKey),
+            _ => null,
+          }
+        : null;
+    final Object? rawData = state.rawData ?? fallback;
     final Object? rawError = state.rawError;
 
     // isRefetchError: we have data AND there was an error (network failed during refetch)
@@ -99,7 +109,7 @@ class QueryResult<TData, TError> {
       error: rawError,
       status: state.status,
       fetchStatus: state.fetchStatus,
-      isLoading: state.isLoading,
+      isLoading: state.isLoading && fallback == null,
       isFetching: state.isFetching,
       isPending: state.isPending,
       isError: state.isError,
@@ -107,14 +117,17 @@ class QueryResult<TData, TError> {
       isRefetching: state.isRefetching,
       isStale: query.isStale,
       isPaused: state.isPaused,
-      hasData: state.hasData,
+      hasData: state.hasData || fallback != null,
+      isPlaceholderData: fallback != null,
       dataUpdatedAt: state.dataUpdatedAt,
       errorUpdatedAt: state.errorUpdatedAt,
       failureCount: state.fetchFailureCount,
       failureReason: state.fetchFailureReason,
       isRefetchError: isRefetchError,
       refetch: () async {
-        final result = await query.fetch(forceRefetch: true);
+        final result = await query.fetch(
+            forceRefetch: true,
+            throwOnError: !query.state.hasData ? true : throwOnError);
         final dynamic d = result;
         return d;
       },
@@ -162,7 +175,6 @@ class QueryObserver<TData, TError> {
   QueryOptions<TData, TError> _options;
   Query<TData, TError>? _currentQuery;
   Timer? _refetchIntervalTimer;
-  StreamSubscription? _cacheSubscription;
 
   final StreamController<QueryResult<TData, TError>> _resultController =
       StreamController<QueryResult<TData, TError>>.broadcast();
@@ -173,7 +185,7 @@ class QueryObserver<TData, TError> {
     required QueryCache cache,
     required QueryOptions<TData, TError> options,
   })  : _cache = cache,
-        _options = options;
+        _options = cache.defaults.apply(options);
 
   /// Stream of query results
   Stream<QueryResult<TData, TError>> get stream => _resultController.stream;
@@ -186,11 +198,13 @@ class QueryObserver<TData, TError> {
 
   /// Update options
   void setOptions(QueryOptions<TData, TError> newOptions) {
+    newOptions = _cache.defaults.apply(newOptions);
     final prevOptions = _options;
 
     // If query key changed, we need to switch queries
     if (_currentQuery != null &&
-        _currentQuery!.queryHash != newOptions.queryKey.toString()) {
+        _currentQuery!.queryHash !=
+            QueryKeyUtils.hashKey(newOptions.queryKey)) {
       _unsubscribe();
       _options = newOptions;
       _subscribe();
@@ -199,12 +213,16 @@ class QueryObserver<TData, TError> {
       _currentQuery!.removeObserverOptions(prevOptions);
       _options = newOptions;
       _currentQuery!.addObserverOptions(newOptions);
+      _currentResult = QueryResult.fromQuery<TData, TError>(_currentQuery!,
+          placeholder: _options.placeholderData,
+          throwOnError: _options.throwOnError);
     } else {
       _options = newOptions;
     }
 
     // Update refetch interval if changed (observer-specific)
-    if (prevOptions.refetchInterval != newOptions.refetchInterval) {
+    if (prevOptions.refetchInterval != newOptions.refetchInterval ||
+        prevOptions.enabled != newOptions.enabled) {
       _updateRefetchInterval();
     }
   }
@@ -237,58 +255,27 @@ class QueryObserver<TData, TError> {
   void _updateResult() {
     if (_currentQuery == null) return;
 
-    _currentResult = QueryResult.fromQuery<TData, TError>(_currentQuery!);
+    _currentResult = QueryResult.fromQuery<TData, TError>(_currentQuery!,
+        placeholder: _options.placeholderData,
+        throwOnError: _options.throwOnError);
     _resultController.add(_currentResult!);
   }
 
   /// Start the observer
   Future<QueryResult<TData, TError>> start() async {
-    _subscribe();
-
-    // Ensure we have a result after subscribe
-    if (_currentResult == null) {
-      _updateResult();
-    }
-
-    // Determine if we should fetch on mount
-    final hasData = _currentQuery!.state.hasData;
-    final isStale = _currentQuery!.isStale;
-    final refetchOnMount = _options.refetchOnMount;
-
-    FluQueryLogger.debug('QueryObserver.start: key=${_options.queryKey}, '
-        'hasData=$hasData, isStale=$isStale, refetchOnMount=$refetchOnMount, '
-        'enabled=${_options.enabled}');
-
-    // Fetch conditions:
-    // 1. Always fetch if no data exists
-    // 2. If refetchOnMount is true (default), fetch if data is stale
-    // 3. If refetchOnMount is false, don't fetch even if stale (use cached data)
-    final shouldFetch =
-        _options.enabled && (!hasData || (isStale && refetchOnMount));
-
-    FluQueryLogger.debug('QueryObserver.start: shouldFetch=$shouldFetch');
-
-    if (shouldFetch) {
+    if (_currentQuery == null) _subscribe();
+    final query = _currentQuery!;
+    if (_options.enabled &&
+        (!query.state.hasData || (query.isStale && _options.refetchOnMount))) {
       try {
-        await _currentQuery!.fetch(queryFn: _options.queryFn);
+        await query.fetch(
+            queryFn: _options.queryFn, throwOnError: _options.throwOnError);
+      } on QueryCancelledException {
+        // Cancellation leaves the current result available to observers.
       } catch (_) {
-        // Error is captured in state
+        if (_options.throwOnError) rethrow;
       }
-      _updateResult();
     }
-
-    // Final safety check - create loading result if still null
-    if (_currentResult == null) {
-      return QueryResult.loading(refetch: () async {
-        final result = await _currentQuery!.fetch(
-          queryFn: _options.queryFn,
-          forceRefetch: true,
-        );
-        final dynamic d = result;
-        return d;
-      });
-    }
-
     return _currentResult!;
   }
 
@@ -300,6 +287,7 @@ class QueryObserver<TData, TError> {
     return await _currentQuery!.fetch(
       queryFn: _options.queryFn,
       forceRefetch: forceRefetch,
+      throwOnError: _options.throwOnError,
     );
   }
 
@@ -318,7 +306,9 @@ class QueryObserver<TData, TError> {
         (_) {
           FluQueryLogger.debug(
               'QueryObserver: refetchInterval triggered for ${_options.queryKey}');
-          refetch();
+          if (_cache.isFocused || _options.refetchIntervalInBackground) {
+            if (_currentQuery?.isFetching == false) refetch().ignore();
+          }
         },
       );
     }
@@ -333,7 +323,6 @@ class QueryObserver<TData, TError> {
   /// Destroy the observer
   void destroy() {
     _unsubscribe();
-    _cacheSubscription?.cancel();
     _resultController.close();
   }
 }

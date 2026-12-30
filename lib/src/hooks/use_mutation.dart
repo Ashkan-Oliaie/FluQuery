@@ -105,44 +105,45 @@ UseMutationResult<TData, TError, TVariables, TContext>
   final context = useContext();
   final client = QueryClientProvider.of(context);
 
-  // Create mutation
+  final options = MutationOptions<TData, TError, TVariables, TContext>(
+    mutationFn: mutationFn,
+    mutationKey: mutationKey,
+    onMutate: onMutate,
+    onSuccess: onSuccess,
+    onError: onError,
+    onSettled: onSettled,
+    retry: retry,
+    retryDelay: retryDelay,
+    networkMode: networkMode,
+  );
   final mutation = useMemoized(
     () => client.mutationCache.build<TData, TError, TVariables, TContext>(
-      options: MutationOptions<TData, TError, TVariables, TContext>(
-        mutationFn: mutationFn,
-        mutationKey: mutationKey,
-        onMutate: onMutate,
-        onSuccess: onSuccess,
-        onError: onError,
-        onSettled: onSettled,
-        retry: retry,
-        retryDelay: retryDelay,
-        networkMode: networkMode,
-      ),
+      options: options,
     ),
-    [mutationKey?.toString()],
+    [client, mutationKey == null ? null : QueryKeyUtils.hashKey(mutationKey)],
   );
+  mutation.setOptions(options);
 
-  // State - use Object? to avoid web type issues
-  final stateNotifier = useState<Object?>(mutation.state);
-
-  // Helper to get typed state
-  MutationState<TData, TError, TVariables, TContext> getTypedState() {
-    final dynamic s = stateNotifier.value;
-    if (s == null) return MutationState<TData, TError, TVariables, TContext>();
-    return s;
-  }
-
-  // Subscribe to mutation
+  final revision = useState(0);
   useEffect(() {
-    // Use dynamic observer to avoid web type issues
-    void listener(dynamic state) {
-      stateNotifier.value = state;
-    }
-
+    void listener(dynamic _) => revision.value++;
     mutation.addObserver(listener);
-    return () => mutation.removeObserver(listener);
-  }, [mutation]);
+    return () {
+      mutation.removeObserver(listener);
+      if (mutation.state.isPending) {
+        // Keep pending operations visible to useIsMutating after unmount.
+        void release(dynamic _) {
+          if (mutation.state.isPending) return;
+          mutation.removeObserver(release);
+          client.mutationCache.remove(mutation);
+        }
+
+        mutation.addObserver(release);
+      } else {
+        client.mutationCache.remove(mutation);
+      }
+    };
+  }, [client, mutation]);
 
   // Mutate function
   Future<TData> mutate(TVariables variables) async {
@@ -157,7 +158,7 @@ UseMutationResult<TData, TError, TVariables, TContext>
   }
 
   return UseMutationResult.fromState(
-    getTypedState(),
+    mutation.state,
     mutate: mutate,
     mutateAsync: mutate,
     reset: reset,

@@ -7,22 +7,23 @@ import '../core/common/common.dart';
 class ConnectivityManager {
   final QueryClient _client;
   StreamSubscription<List<ConnectivityResult>>? _subscription;
-  bool _isInitialized = false;
+  Object? _session;
 
   ConnectivityManager(this._client);
 
   /// Initialize the connectivity manager
   Future<void> init() async {
-    if (_isInitialized) return;
+    if (_session != null) return;
+    final session = _session = Object();
 
     // Check initial connectivity
     final results = await Connectivity().checkConnectivity();
+    if (_session != session) return;
     _updateConnectivity(results);
 
     // Listen for changes
     _subscription =
         Connectivity().onConnectivityChanged.listen(_updateConnectivity);
-    _isInitialized = true;
 
     FluQueryLogger.debug('ConnectivityManager initialized');
   }
@@ -38,6 +39,6 @@ class ConnectivityManager {
   void dispose() {
     _subscription?.cancel();
     _subscription = null;
-    _isInitialized = false;
+    _session = null;
   }
 }

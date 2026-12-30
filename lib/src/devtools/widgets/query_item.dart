@@ -74,7 +74,12 @@ class _QueryItemState extends State<QueryItem> {
                               color: Colors.white,
                               fontSize: 13,
                               fontWeight: FontWeight.w500,
-                              fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+                              fontFamily: 'SF Mono',
+                              fontFamilyFallback: [
+                                'Menlo',
+                                'Monaco',
+                                'monospace'
+                              ],
                             ),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -225,7 +230,8 @@ class _ExpandedContent extends StatelessWidget {
                 style: const TextStyle(
                   color: Color(0xFFf85149),
                   fontSize: 11,
-                  fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+                  fontFamily: 'SF Mono',
+                  fontFamilyFallback: ['Menlo', 'Monaco', 'monospace'],
                 ),
               ),
             ),
@@ -364,7 +370,8 @@ class _DetailRow extends StatelessWidget {
             style: const TextStyle(
               color: Color(0xFFc9d1d9),
               fontSize: 11,
-              fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+              fontFamily: 'SF Mono',
+              fontFamilyFallback: ['Menlo', 'Monaco', 'monospace'],
             ),
           ),
         ],
@@ -395,7 +402,8 @@ class _DataPreview extends StatelessWidget {
         style: const TextStyle(
           color: Color(0xFFc9d1d9),
           fontSize: 11,
-          fontFamily: 'SF Mono, Menlo, Monaco, monospace',
+          fontFamily: 'SF Mono',
+          fontFamilyFallback: ['Menlo', 'Monaco', 'monospace'],
         ),
         maxLines: 5,
         overflow: TextOverflow.ellipsis,

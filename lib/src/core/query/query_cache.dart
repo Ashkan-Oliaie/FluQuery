@@ -1,5 +1,6 @@
 import 'dart:async';
 import '../common/common.dart';
+import 'infinite_query.dart';
 import 'query_impl.dart';
 import 'query_options.dart';
 import 'query_state.dart';
@@ -22,12 +23,32 @@ class QueryCacheEvent {
 /// Cache for storing and managing queries
 class QueryCache {
   final Map<String, Query> _queries = {};
+  final Map<String, InfiniteQuery> _infinite = {};
+
+  InfiniteQuery<T, E, P>? infinite<T, E, P>(QueryKey key) =>
+      _infinite['infinite:${QueryKeyUtils.hashKey(key)}']
+          as InfiniteQuery<T, E, P>?;
+
+  /// Paginated and ordinary queries have separate identities but share all
+  /// lifecycle operations, filters, cache events and Devtools.
+  void registerInfinite(InfiniteQuery feed, Query entry) {
+    _infinite[entry.queryHash] = feed;
+    entry.onGc = _onQueryGc;
+    _add(entry);
+  }
+
   final StreamController<QueryCacheEvent> _eventController =
       StreamController<QueryCacheEvent>.broadcast();
+
+  DefaultQueryOptions defaults = DefaultQueryOptions();
+  bool isOnline = true;
+  bool isFocused = true;
 
   /// Callback for persisting query data on success
   void Function(QueryKey key, Object? data, DateTime? dataUpdatedAt)?
       onDataSuccess;
+
+  void Function(Query)? onFetchError;
 
   /// Stream of cache events
   Stream<QueryCacheEvent> get events => _eventController.stream;
@@ -40,21 +61,23 @@ class QueryCache {
 
   /// Build a query from options
   ///
-  /// If the query already exists, returns the existing query.
-  /// Options are NOT automatically applied here - the QueryObserver
-  /// is responsible for calling addObserverOptions/removeObserverOptions
-  /// to properly merge options from multiple observers.
+  /// Reuse existing data and refresh inactive options. Active observers
+  /// contribute their own options through addObserverOptions.
   Query<TData, TError> build<TData, TError>({
     required QueryOptions<TData, TError> options,
     QueryState<TData, TError>? state,
   }) {
+    options = defaults.apply(options);
     final queryHash = QueryKeyUtils.hashKey(options.queryKey);
 
     // Check if query exists with same hash
     final existing = _queries[queryHash];
     if (existing != null) {
-      // Query exists - return wrapper without modifying options
-      // Options merging is handled by QueryObserver via addObserverOptions
+      // Refresh inactive metadata, including functions on hydrated entries.
+      if (!existing.hasObservers && options.queryFn != null) {
+        // ignore: deprecated_member_use_from_same_package
+        existing.setOptions(options);
+      }
       return _TypedQueryWrapper<TData, TError>(existing);
     }
 
@@ -64,6 +87,9 @@ class QueryCache {
       queryHash: queryHash,
       options: options,
       initialState: state,
+      isOnline: () => isOnline,
+      onUpdate: notifyUpdate,
+      onFetchError: onFetchError,
     );
 
     query.onGc = _onQueryGc;
@@ -87,10 +113,10 @@ class QueryCache {
 
   /// Remove a query from the cache
   void remove(Query query) {
-    if (!_queries.containsKey(query.queryHash)) return;
-
-    _queries.remove(query.queryHash);
-    query.destroy();
+    final removed = _queries.remove(query.queryHash);
+    if (removed == null) return;
+    _infinite.remove(query.queryHash);
+    removed.destroy();
     FluQueryLogger.debug('Query removed from cache: ${query.queryKey}');
 
     _eventController.add(QueryCacheEvent(
@@ -143,6 +169,9 @@ class QueryCache {
     final query = Query<dynamic, dynamic>(
       queryKey: queryKey,
       queryHash: queryHash,
+      isOnline: () => isOnline,
+      onUpdate: notifyUpdate,
+      onFetchError: onFetchError,
       initialState: QueryState<dynamic, dynamic>(
         data: serializedData,
         status: QueryStatus.success,
@@ -153,7 +182,8 @@ class QueryCache {
     );
 
     query.onGc = _onQueryGc;
-    _queries[queryHash] = query;
+    query.onDataSuccess = onDataSuccess;
+    _add(query);
 
     FluQueryLogger.debug('Hydrated query from persistence: $queryKey');
   }
@@ -223,6 +253,10 @@ class QueryCache {
 
   /// Notify observers of a query update
   void notifyUpdate(Query query) {
+    if (_eventController.isClosed ||
+        !identical(_queries[query.queryHash], query)) {
+      return;
+    }
     _eventController.add(QueryCacheEvent(
       type: QueryCacheEventType.updated,
       query: query,
@@ -347,10 +381,13 @@ class _TypedQueryWrapper<TData, TError> implements Query<TData, TError> {
 
   @override
   Future<Object?> fetch(
-      {QueryFn<TData>? queryFn, bool forceRefetch = false}) async {
+      {QueryFn<TData>? queryFn,
+      bool forceRefetch = false,
+      bool? throwOnError}) async {
     return await _inner.fetch(
       queryFn: queryFn != null ? (ctx) => queryFn(ctx) : null,
       forceRefetch: forceRefetch,
+      throwOnError: throwOnError,
     );
   }
 

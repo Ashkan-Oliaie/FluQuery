@@ -110,13 +110,13 @@ UseInfiniteQueryResult<TData, TError, TPageParam>
   required TPageParam? initialPageParam,
   required GetNextPageParamFn<TData, TPageParam>? getNextPageParam,
   GetPreviousPageParamFn<TData, TPageParam>? getPreviousPageParam,
-  StaleTime staleTime = StaleTime.zero,
-  CacheTime cacheTime = CacheTime.defaultTime,
+  StaleTime? staleTime,
+  CacheTime? cacheTime,
   bool enabled = true,
-  bool refetchOnWindowFocus = true,
-  bool refetchOnReconnect = true,
-  int retry = 3,
-  RetryDelayFn retryDelay = defaultRetryDelay,
+  bool? refetchOnWindowFocus,
+  bool? refetchOnReconnect,
+  int? retry,
+  RetryDelayFn? retryDelay,
   int? maxPages,
 }) {
   final context = useContext();
@@ -131,7 +131,7 @@ UseInfiniteQueryResult<TData, TError, TPageParam>
       queryKey: queryKey,
       initialPageParam: initialPageParam,
     ),
-    [queryKeyHash],
+    [client, queryKeyHash],
   );
 
   // Create current options (these may change each render)
@@ -151,58 +151,30 @@ UseInfiniteQueryResult<TData, TError, TPageParam>
     maxPages: maxPages,
   );
 
-  // Update options on the query (for when we actually fetch)
-  query.setOptions(currentOptions);
-
-  // State - track query state changes
-  final stateNotifier = useState(query.state);
-
-  // Track if hook is mounted
-  final isMountedRef = useRef(true);
+  final revision = useState(0);
+  final listener = useMemoized(() {
+    void notify(InfiniteQueryState<TData, TError, TPageParam> _) =>
+        revision.value++;
+    return notify;
+  }, [query]);
   useEffect(() {
-    isMountedRef.value = true;
-    return () {
-      isMountedRef.value = false;
-    };
-  }, const []);
-
-  // Use a ref to track the previous query hash
-  final prevHashRef = useRef<String?>(null);
-
-  // When query key changes, immediately show cached data
-  if (prevHashRef.value != queryKeyHash) {
-    prevHashRef.value = queryKeyHash;
-    // Synchronously update state to show cached data
-    stateNotifier.value = query.state;
-  }
-
-  // Subscribe to query updates and handle fetching
-  useEffect(() {
-    void listener(InfiniteQueryState<TData, TError, TPageParam> state) {
-      if (isMountedRef.value) {
-        stateNotifier.value = state;
-      }
-    }
-
     query.addObserver(listener);
-
-    // Always sync state first
-    if (isMountedRef.value) {
-      stateNotifier.value = query.state;
-    }
-
-    // Only fetch if enabled AND (no data OR stale)
-    if (enabled && (!query.state.hasData || query.isStale)) {
-      query.fetch();
-    }
-
     return () => query.removeObserver(listener);
+  }, [query, listener]);
+  query.setObserverOptions(listener, currentOptions);
+  useEffect(() {
+    if (enabled &&
+        (!query.state.hasData ||
+            (query.isStale && client.defaultOptions.refetchOnMount))) {
+      query.fetch().ignore();
+    }
+    return null;
   }, [query, enabled]);
 
   return UseInfiniteQueryResult.fromState(
-    stateNotifier.value,
+    query.state,
     fetchNextPage: query.fetchNextPage,
     fetchPreviousPage: query.fetchPreviousPage,
-    refetch: query.fetch,
+    refetch: query.refetch,
   );
 }

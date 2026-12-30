@@ -32,7 +32,7 @@ class CancellationToken {
   void cancel() {
     if (_isCancelled) return;
     _isCancelled = true;
-    for (final listener in _listeners) {
+    for (final listener in _listeners.toList()) {
       listener();
     }
     _listeners.clear();

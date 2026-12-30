@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.4] - 2026-12-30
+
+### Fixed
+
+- Share concurrent reads and discard late results after cancellation or a forced refresh. Preserve original errors for imperative callers and expose refresh failures with cached data.
+- Escape query key segments, migrate older stored hashes and restore the matching storage prefix. Successful refreshes after hydration update storage.
+- Apply client defaults and respect disabled observers, focus, reconnect, polling, network policy, structural sharing and error settings.
+- Include infinite queries in invalidation, cancellation, loading counts, garbage collection and Devtools. Concurrent page requests share work.
+- Release subscriptions when widgets change keys or clients. Update query and mutation counters as work starts and finishes. Filter mutations by key prefix.
+- Use `package:web` for browser focus and visibility events. Update example dependencies and make initialization testable without a network.
+
+### Added
+
+- A runnable two-reader example, a guide to cache behavior and an architecture comparison with BLoC, Provider, Riverpod and Signals.
+- A [five-library order queue](https://github.com/Ashkan-Oliaie/FluQuery/tree/main/tool/comparison) with a failed page, overlapping saves, row-level rollback, retry and an iOS simulator test.
+- Regression tests, browser checks, JavaScript and WebAssembly example builds, and release checks in CI.
+
+### Upgrading
+
+Review non-default `networkMode` and `throwOnError` settings, which now take effect. A superseded fetch can complete with `QueryCancelledException`. See the [upgrade notes](doc/cache-behavior.md#upgrading-from-133).
+
 ## [1.3.3] - 2025-12-29
 
 ### Fixed
@@ -12,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - **Services**: Service layer for managing application state
+
 ## [1.3.2] - 2025-12-27
 
 ### Fixed

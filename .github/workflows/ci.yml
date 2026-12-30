@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Flutter ${{ matrix.sdk }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - sdk: '3.32.0'
+            version: '3.32.0'
+          - sdk: stable
+            version: ''
+    steps:
+      - uses: actions/checkout@v6
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ matrix.version }}
+          cache: true
+      - run: flutter --version
+      - run: flutter pub get
+      - run: flutter pub get
+        working-directory: example
+      - run: dart analyze --fatal-infos lib test example/lib example/test
+      - run: flutter test --no-pub
+      - run: flutter test --no-pub
+        working-directory: example
+      - name: Run browser regressions
+        if: matrix.sdk == 'stable'
+        run: flutter test --no-pub --platform chrome
+      - name: Build JavaScript example
+        if: matrix.sdk == 'stable'
+        working-directory: example
+        run: flutter build web --no-pub
+      - name: Build WebAssembly example
+        if: matrix.sdk == 'stable'
+        working-directory: example
+        run: flutter build web --no-pub --wasm
+
+  release:
+    name: Documentation and package checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: dart format --output=none --set-exit-if-changed lib test example/lib example/test tool/check_release.dart
+      - run: dart analyze --fatal-infos tool/check_release.dart
+      - run: dart tool/check_release.dart
+      - run: flutter pub publish --dry-run
+
+  comparison:
+    name: Five-library order queue and shared gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: tool/comparison
+    steps:
+      - uses: actions/checkout@v6
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: dart format --output=none --set-exit-if-changed lib test integration_test
+      - run: dart analyze --fatal-infos lib test integration_test
+      - run: flutter test --no-pub
+      - run: flutter test --no-pub --platform chrome
+      - run: flutter build web --no-pub

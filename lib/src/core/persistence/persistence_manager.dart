@@ -26,6 +26,10 @@ class PersistenceManager {
   final Map<String, int> _persistObserverCounts = {};
 
   bool _isHydrated = false;
+  Future<void>? _hydrating;
+  final Map<String, PersistedQuery> _pending = {};
+  final Map<String, QueryState> _unclaimed = {};
+  final Map<String, void Function()> _restoreRegistered = {};
 
   PersistenceManager({
     required Persister persister,
@@ -53,7 +57,9 @@ class PersistenceManager {
   ///
   /// Call this during app initialization before rendering any queries.
   /// This restores previously cached query data from disk.
-  Future<void> hydrate() async {
+  Future<void> hydrate() => _hydrating ??= _hydrate();
+
+  Future<void> _hydrate() async {
     if (_isHydrated) {
       FluQueryLogger.debug('Cache already hydrated, skipping');
       return;
@@ -64,22 +70,72 @@ class PersistenceManager {
       FluQueryLogger.info(
           'Hydrating ${persistedQueries.length} queries from persistence');
 
+      final legacyTargets = <String, String>{};
       for (final persisted in persistedQueries) {
-        try {
-          _queryCache.hydrateQuery(
-            queryKey: persisted.queryKey,
-            queryHash: persisted.queryHash,
-            serializedData: persisted.serializedData,
-            dataUpdatedAt: persisted.dataUpdatedAt,
-          );
-          FluQueryLogger.debug(
-              'Hydrated query: ${persisted.queryKey} (updated: ${persisted.dataUpdatedAt})');
-        } catch (e) {
-          FluQueryLogger.error(
-              'Failed to hydrate query ${persisted.queryKey}: $e');
+        final key = persisted.queryKey;
+        final hash = QueryKeyUtils.hashKey(key);
+        final stored = persisted.queryHash;
+        var effective = stored;
+        if (stored != hash && !stored.endsWith(':$hash')) {
+          // Recompute from the stored key, never from the ambiguous old text.
+          final legacy = QueryKeyUtils.legacyHashKey(key);
+          if (stored != legacy && !stored.endsWith(':$legacy')) continue;
+          effective = stored.substring(0, stored.length - legacy.length) + hash;
+          legacyTargets[stored] = effective;
+        }
+        final prior = _pending[effective];
+        if (prior == null ||
+            prior.persistedAt.isBefore(persisted.persistedAt)) {
+          _pending[effective] = persisted;
         }
       }
 
+      // A legacy hash can also be the canonical hash of another key.
+      // Write the newest record first and never delete a migration target.
+      for (final entry in _pending.entries.toList()) {
+        final record = entry.value;
+        if (record.queryHash == entry.key) continue;
+        final canonical = PersistedQuery(
+          queryKey: record.queryKey,
+          queryHash: entry.key,
+          serializedData: record.serializedData,
+          dataUpdatedAt: record.dataUpdatedAt,
+          persistedAt: record.persistedAt,
+          status: record.status,
+        );
+        try {
+          await _persister.persistQuery(canonical);
+          // Some storage adapters report a failed write only on readback.
+          final saved = await _persister.restoreQuery(entry.key);
+          if (saved != null &&
+              saved.persistedAt.isAtSameMomentAs(canonical.persistedAt)) {
+            _pending[entry.key] = canonical;
+          }
+        } catch (error) {
+          FluQueryLogger.warn('Could not migrate saved query: $error');
+        }
+      }
+      for (final old in legacyTargets.entries) {
+        if (!_pending.containsKey(old.key) &&
+            _pending[old.value]?.queryHash == old.value) {
+          await _persister.removeQuery(old.key).catchError((Object error) {
+            FluQueryLogger.warn('Could not remove legacy query: $error');
+          });
+        }
+      }
+
+      for (final persisted in _pending.values.toList()) {
+        final hash = QueryKeyUtils.hashKey(persisted.queryKey);
+        final restore = _restoreRegistered[hash];
+        if (restore != null) {
+          restore();
+        } else if (identical(_pending[hash], persisted)) {
+          // Prefixed records wait for the matching registration. Only
+          // unscoped records are visible before a serializer is registered.
+          _restore(persisted.queryKey, hash, hash);
+        }
+      }
+      _restoreRegistered.clear();
       _isHydrated = true;
       FluQueryLogger.info('Cache hydration complete');
     } catch (e) {
@@ -91,6 +147,28 @@ class PersistenceManager {
   // ============================================================
   // REGISTRATION
   // ============================================================
+
+  void _restore(QueryKey key, String hash, String effective) {
+    final existing = _queryCache.getUntyped(key);
+    if (existing != null) {
+      if (!identical(_unclaimed[hash], existing.state) ||
+          existing.hasObservers) {
+        return;
+      }
+      if (hash == effective) return;
+      _queryCache.remove(existing);
+      _unclaimed.remove(hash);
+    }
+    final record = _pending.remove(effective);
+    if (record == null) return;
+    _queryCache.hydrateQuery(
+      queryKey: key,
+      queryHash: hash,
+      serializedData: record.serializedData,
+      dataUpdatedAt: record.dataUpdatedAt,
+    );
+    _unclaimed[hash] = _queryCache.getUntyped(key)!.state;
+  }
 
   /// Register persistence options for a query.
   /// Called internally by useQuery when persist option is set.
@@ -106,19 +184,19 @@ class PersistenceManager {
     // Increment observer count
     _persistObserverCounts[hash] = (_persistObserverCounts[hash] ?? 0) + 1;
 
-    // First-wins: only use options from first observer
-    if (_persistOptions.containsKey(hash)) {
-      FluQueryLogger.debug(
-          'PersistOptions already registered for $queryKey, using existing (observer count: ${_persistObserverCounts[hash]})');
-      _tryDeserializeHydratedData<TData>(queryKey, _persistOptions[hash]!);
-      return;
-    }
+    if (_persistOptions.containsKey(hash)) return;
+    // A client uses one serializer per in-memory key.
 
     _persistOptions[hash] = options;
-    FluQueryLogger.debug('Registered PersistOptions for $queryKey');
+    void restore() {
+      _restore(queryKey, hash, options.getEffectiveHash(hash));
+      if (_unclaimed.remove(hash) != null) {
+        _tryDeserializeHydratedData<TData>(queryKey, options);
+      }
+    }
 
-    // Try to deserialize any hydrated data
-    _tryDeserializeHydratedData<TData>(queryKey, options);
+    if (!_isHydrated) _restoreRegistered[hash] = restore;
+    restore();
   }
 
   /// Unregister persistence options when an observer unmounts.
@@ -166,17 +244,16 @@ class PersistenceManager {
         FluQueryLogger.debug(
             'Hydrated data for $queryKey exceeded maxAge (${age.inMinutes}m > ${options.maxAge!.inMinutes}m), discarding');
         _queryCache.remove(existingQuery);
-        unpersist(queryKey);
+        _persister
+            .removeQuery(
+                options.getEffectiveHash(QueryKeyUtils.hashKey(queryKey)))
+            .ignore();
         return;
       }
     }
 
-    // Already deserialized?
-    if (rawData is TData) {
-      return;
-    }
-
-    // Try to deserialize
+    // This is an unclaimed disk record. A custom serializer may also
+    // transform values with the same Dart type (for example, a String).
     try {
       final deserialized = options.serializer.deserialize(rawData);
       _queryCache.setQueryData<TData>(
@@ -194,7 +271,10 @@ class PersistenceManager {
       _queryCache.remove(existingQuery);
 
       if (options.removeOnDeserializationError) {
-        unpersist(queryKey);
+        _persister
+            .removeQuery(
+                options.getEffectiveHash(QueryKeyUtils.hashKey(queryKey)))
+            .ignore();
       }
     }
   }
@@ -207,8 +287,9 @@ class PersistenceManager {
   Future<void> persist<TData>(
     QueryKey queryKey,
     TData data,
-    DateTime? dataUpdatedAt,
-  ) async {
+    DateTime? dataUpdatedAt, {
+    bool failed = false,
+  }) async {
     if (data == null) return;
 
     final hash = QueryKeyUtils.hashKey(queryKey);
@@ -226,7 +307,7 @@ class PersistenceManager {
         serializedData: serialized,
         dataUpdatedAt: dataUpdatedAt,
         persistedAt: DateTime.now(),
-        status: 'success',
+        status: failed ? 'error' : 'success',
       );
 
       await _persister.persistQuery(persisted);
@@ -243,6 +324,9 @@ class PersistenceManager {
     final effectiveHash = options?.getEffectiveHash(hash) ?? hash;
 
     await _persister.removeQuery(effectiveHash);
+    _pending.remove(effectiveHash);
+    _unclaimed.remove(hash);
+    _restoreRegistered.remove(hash);
     _persistOptions.remove(hash);
     FluQueryLogger.debug('Unpersisted query: $queryKey');
   }
@@ -251,6 +335,10 @@ class PersistenceManager {
   Future<void> clear() async {
     await _persister.clear();
     _persistOptions.clear();
+    _persistObserverCounts.clear();
+    _unclaimed.clear();
+    _pending.clear();
+    _restoreRegistered.clear();
     FluQueryLogger.info('Cleared all persisted queries');
   }
 
@@ -270,11 +358,13 @@ class PersistenceManager {
         final serialized = options.serializer.serialize(data);
         results.add(PersistedQuery(
           queryKey: query.queryKey,
-          queryHash: hash,
+          queryHash: options.getEffectiveHash(hash),
           serializedData: serialized,
           dataUpdatedAt: query.state.dataUpdatedAt,
           persistedAt: DateTime.now(),
-          status: query.state.status.name,
+          status: options.persistErrors && query.state.hasError
+              ? 'error'
+              : 'success',
         ));
       } catch (e) {
         FluQueryLogger.error('Failed to dehydrate query ${query.queryKey}: $e');
@@ -282,6 +372,14 @@ class PersistenceManager {
     }
 
     return results;
+  }
+
+  /// Persist only the failure status alongside existing data. Exceptions
+  /// can contain sensitive response details and are never serialized.
+  void onFetchError(Query query) {
+    if (_persistOptions[query.queryHash]?.persistErrors != true) return;
+    persist(query.queryKey, query.state.rawData, query.state.dataUpdatedAt,
+        failed: true);
   }
 
   /// Called when a query successfully fetches data.

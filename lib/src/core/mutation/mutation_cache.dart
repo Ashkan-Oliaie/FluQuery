@@ -22,6 +22,7 @@ class MutationCacheEvent {
 class MutationCache {
   final List<Mutation> _mutations = [];
   int _mutationIdCounter = 0;
+  bool isOnline = true;
   final StreamController<MutationCacheEvent> _eventController =
       StreamController<MutationCacheEvent>.broadcast();
 
@@ -44,6 +45,15 @@ class MutationCache {
       mutationId: (_mutationIdCounter++).toString(),
       options: options,
       initialState: state,
+      isOnline: () => isOnline,
+      onUpdate: (mutation) {
+        if (!_eventController.isClosed && _mutations.contains(mutation)) {
+          _eventController.add(MutationCacheEvent(
+            type: MutationCacheEventType.updated,
+            mutation: mutation,
+          ));
+        }
+      },
     );
 
     _add(mutation);
@@ -63,7 +73,7 @@ class MutationCache {
 
   /// Remove a mutation
   void remove(Mutation mutation) {
-    _mutations.remove(mutation);
+    if (!_mutations.remove(mutation)) return;
     FluQueryLogger.debug('Mutation removed from cache: ${mutation.mutationId}');
 
     _eventController.add(MutationCacheEvent(
@@ -79,6 +89,11 @@ class MutationCache {
     bool Function(Mutation mutation)? predicate,
   }) {
     return _mutations.where((mutation) {
+      final key = mutation.options.mutationKey;
+      if (mutationKey != null &&
+          (key == null || !QueryKeyUtils.matchesFilter(key, mutationKey))) {
+        return false;
+      }
       if (pending != null && mutation.state.isPending != pending) {
         return false;
       }

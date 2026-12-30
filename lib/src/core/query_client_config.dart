@@ -13,7 +13,7 @@ class QueryClientConfig {
   /// Whether to enable FluQuery Devtools.
   ///
   /// When enabled, a floating debug panel will be available in your app
-  /// to inspect queries, services, and stores.
+  /// to inspect queries, mutations and services.
   ///
   /// Defaults to `kDebugMode` (true in debug builds, false in release).
   final bool enableDevtools;

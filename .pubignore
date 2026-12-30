@@ -1,6 +1,20 @@
-# Exclude from published package
-# (example/ and test/ are auto-excluded by pub.dev)
-
-backend/
-app/
+# Repository-only tooling, local configuration and generated files.
+/.github/
+/tool/
+/backend/
+/app/
+/coverage/
+/pubspec.lock
 build/
+.dart_tool/
+.flutter-plugins-dependencies
+.fvm/
+.fvmrc
+.idea/
+.vscode/
+*.iml
+.DS_Store
+/example/android/local.properties
+/example/ios/Flutter/Generated.xcconfig
+/example/ios/Flutter/flutter_export_environment.sh
+/example/ios/Flutter/ephemeral/

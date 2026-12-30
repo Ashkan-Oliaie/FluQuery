@@ -665,8 +665,8 @@ void main() {
     test('factory can depend on singletons', () async {
       await client.initServices((container) {
         container.register<LoggingService>((_) => LoggingService());
-        container
-            .registerFactory<ApiRequestService>((_) => ApiRequestService());
+        container.registerFactory<ApiRequestService>(
+            (ref) => ApiRequestService(ref.getSync<LoggingService>()));
       });
 
       final req1 = client.services!.create<ApiRequestService>();
@@ -1039,14 +1039,9 @@ class TenantApiClient extends Service {
 
 // Factory with singleton dependency
 class ApiRequestService extends Service {
-  late final LoggingService logger;
+  final LoggingService logger;
   static int requestCounter = 0;
   final int requestId;
 
-  ApiRequestService() : requestId = ++requestCounter;
-
-  @override
-  Future<void> onInit() async {
-    logger = ref.getSync<LoggingService>();
-  }
+  ApiRequestService(this.logger) : requestId = ++requestCounter;
 }

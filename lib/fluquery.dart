@@ -1,16 +1,9 @@
-/// FluQuery - Powerful asynchronous state management for Flutter
+/// FluQuery shares server data between Flutter widgets and Dart callers.
 ///
-/// Inspired by TanStack Query (React Query), FluQuery provides:
-/// - Automatic caching and cache invalidation
-/// - Background refetching
-/// - Window focus refetching
-/// - Polling/realtime queries
-/// - Parallel and dependent queries
-/// - Mutations with optimistic updates
-/// - Infinite/paginated queries
-/// - Offline support
-/// - Persistence to disk
-/// - And much more!
+/// A [QueryClient] caches results by key. Read them with [useQuery] or
+/// [QueryBuilder], and invalidate matching keys after a successful write.
+/// Optional persistence restores cached reads. Applications supply their own
+/// optimistic rollback and offline write policies.
 library;
 
 // Core modules (using barrel exports)

@@ -1,39 +1,17 @@
 import 'package:flutter_hooks/flutter_hooks.dart';
 import '../core/common/common.dart';
-import '../widgets/query_client_provider.dart';
+import 'use_query_client.dart';
 
-/// Hook to get the number of queries currently fetching
+/// Number of in-flight requests, optionally restricted by query key prefix.
 int useIsFetching({QueryKey? queryKey}) {
-  final context = useContext();
-  final client = QueryClientProvider.of(context);
-
-  final countState = useState(client.fetchingCount(queryKey: queryKey));
-
-  useEffect(() {
-    final subscription = client.queryCache.events.listen((_) {
-      countState.value = client.fetchingCount(queryKey: queryKey);
-    });
-
-    return subscription.cancel;
-  }, [queryKey?.toString()]);
-
-  return countState.value;
+  final client = useQueryClient();
+  useStream(client.queryCache.events);
+  return client.fetchingCount(queryKey: queryKey);
 }
 
-/// Hook to get the number of mutations currently pending
-int useIsMutating() {
-  final context = useContext();
-  final client = QueryClientProvider.of(context);
-
-  final countState = useState(client.mutatingCount());
-
-  useEffect(() {
-    final subscription = client.mutationCache.events.listen((_) {
-      countState.value = client.mutatingCount();
-    });
-
-    return subscription.cancel;
-  }, []);
-
-  return countState.value;
+/// Number of pending mutations, optionally restricted by mutation key prefix.
+int useIsMutating({QueryKey? mutationKey}) {
+  final client = useQueryClient();
+  useStream(client.mutationCache.events);
+  return client.mutatingCount(mutationKey: mutationKey);
 }

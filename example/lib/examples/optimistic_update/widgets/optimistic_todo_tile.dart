@@ -20,7 +20,7 @@ class OptimisticTodoTile extends StatelessWidget {
     final accentColor = Theme.of(context).colorScheme.primary;
 
     return GestureDetector(
-      onTap: onToggle,
+      onTap: isUpdating ? null : onToggle,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
         margin: const EdgeInsets.only(bottom: 8),
@@ -72,20 +72,26 @@ class OptimisticTodoTile extends StatelessWidget {
                 ),
               ),
             ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(
-                color: accentColor.withAlpha(isDark ? 20 : 15),
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Text(
-                '#${todo.id}',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: accentColor.withAlpha(180),
+            if (isUpdating)
+              const SizedBox.square(
+                dimension: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            else
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: accentColor.withAlpha(isDark ? 20 : 15),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  '#${todo.id}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: accentColor.withAlpha(180),
+                  ),
                 ),
               ),
-            ),
           ],
         ),
       ),

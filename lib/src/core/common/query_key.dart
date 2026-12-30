@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:collection/collection.dart';
 
 /// Query key type - can be a list of dynamic values
@@ -38,19 +40,25 @@ class QueryKeyUtils {
     return true;
   }
 
-  /// Serialize a query key to a deterministic string
-  static String _serializeKey(dynamic value) {
+  /// Only for recognizing entries written before the 1.3.4 string escaping fix.
+  static String legacyHashKey(QueryKey key) => _serializeKey(key, legacy: true);
+
+  static String _serializeKey(dynamic value, {bool legacy = false}) {
     if (value == null) return 'null';
-    if (value is String) return '"$value"';
+    if (value is String) return legacy ? '"$value"' : jsonEncode(value);
     if (value is num || value is bool) return value.toString();
+    String encode(dynamic part) => _serializeKey(part, legacy: legacy);
     if (value is List) {
-      return '[${value.map(_serializeKey).join(',')}]';
+      return '[${value.map(encode).join(',')}]';
     }
     if (value is Map) {
       final entries = value.entries.toList()
-        ..sort((a, b) => a.key.toString().compareTo(b.key.toString()));
-      return '{${entries.map((e) => '${_serializeKey(e.key)}:${_serializeKey(e.value)}').join(',')}}';
+        ..sort((a, b) => legacy
+            ? a.key.toString().compareTo(b.key.toString())
+            : encode(a.key).compareTo(encode(b.key)));
+      return '{${entries.map((e) => '${encode(e.key)}:${encode(e.value)}').join(',')}}';
     }
-    return value.toString();
+    if (legacy) return value.toString();
+    return '@${jsonEncode(value.runtimeType.toString())}:${jsonEncode(value.toString())}';
   }
 }

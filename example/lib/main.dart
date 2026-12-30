@@ -24,7 +24,18 @@ void main() {
 }
 
 class FluQueryExampleApp extends StatefulWidget {
-  const FluQueryExampleApp({super.key});
+  const FluQueryExampleApp({
+    super.key,
+    this.persister,
+    this.loadConfig,
+    this.useRemoteFonts = true,
+    this.manageConnectivity = true,
+  });
+
+  final Persister? persister;
+  final Future<AppConfig> Function()? loadConfig;
+  final bool useRemoteFonts;
+  final bool manageConnectivity;
 
   @override
   State<FluQueryExampleApp> createState() => _FluQueryExampleAppState();
@@ -32,7 +43,7 @@ class FluQueryExampleApp extends StatefulWidget {
 
 class _FluQueryExampleAppState extends State<FluQueryExampleApp> {
   QueryClient? _queryClient;
-  HiveCePersister? _persister;
+  Persister? _persister;
   bool _isInitialized = false;
 
   @override
@@ -44,8 +55,10 @@ class _FluQueryExampleAppState extends State<FluQueryExampleApp> {
   Future<void> _initializeAsync() async {
     // Create and initialize the Hive CE persister
     // Data is stored in the app's documents directory
-    _persister = HiveCePersister(boxName: 'fluquery_example_cache');
+    _persister =
+        widget.persister ?? HiveCePersister(boxName: 'fluquery_example_cache');
     await _persister!.init();
+    if (!mounted) return;
 
     _queryClient = QueryClient(
       config: QueryClientConfig(
@@ -61,7 +74,8 @@ class _FluQueryExampleAppState extends State<FluQueryExampleApp> {
     // Initialize services
     await _queryClient!.initServices((container) {
       // Config service - global app configuration with polling
-      container.register<ConfigService>((ref) => ConfigService());
+      container.register<ConfigService>(
+          (ref) => ConfigService(load: widget.loadConfig));
       // Auth services
       container.register<TokenStorageService>((ref) => TokenStorageService());
       container.register<ActivityTrackingService>(
@@ -71,7 +85,9 @@ class _FluQueryExampleAppState extends State<FluQueryExampleApp> {
     });
 
     // Hydrate cache from persistence - restores cached queries
+    if (!mounted) return;
     await _queryClient!.hydrate();
+    if (!mounted) return;
 
     setState(() {
       _isInitialized = true;
@@ -109,14 +125,16 @@ class _FluQueryExampleAppState extends State<FluQueryExampleApp> {
 
     return QueryClientProvider(
       client: _queryClient!,
-      child: const _ConfiguredApp(),
+      manageConnectivity: widget.manageConnectivity,
+      child: _ConfiguredApp(useRemoteFonts: widget.useRemoteFonts),
     );
   }
 }
 
 /// App wrapper that listens to ConfigService
 class _ConfiguredApp extends HookWidget {
-  const _ConfiguredApp();
+  const _ConfiguredApp({required this.useRemoteFonts});
+  final bool useRemoteFonts;
 
   @override
   Widget build(BuildContext context) {
@@ -129,8 +147,8 @@ class _ConfiguredApp extends HookWidget {
       title: 'FluQuery Examples',
       debugShowCheckedModeBanner: false,
       themeMode: isDark ? ThemeMode.dark : ThemeMode.light,
-      theme: _buildTheme(config, false),
-      darkTheme: _buildTheme(config, true),
+      theme: useRemoteFonts ? _buildTheme(config, false) : ThemeData.light(),
+      darkTheme: useRemoteFonts ? _buildTheme(config, true) : ThemeData.dark(),
       builder: (context, child) {
         return Material(
           color: Theme.of(context).scaffoldBackgroundColor,

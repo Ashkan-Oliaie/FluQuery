@@ -56,7 +56,11 @@ class ConfigState {
 class ConfigService extends StatefulService<ConfigState> {
   Timer? _refreshTimer;
 
-  ConfigService() : super(const ConfigState());
+  final Future<AppConfig> Function() _load;
+
+  ConfigService({Future<AppConfig> Function()? load})
+      : _load = load ?? ApiClient.getConfig,
+        super(const ConfigState());
 
   // Convenience getters
   AppConfig? get config => state.config;
@@ -66,7 +70,7 @@ class ConfigService extends StatefulService<ConfigState> {
   @override
   Future<void> onInit() async {
     await _fetchConfig();
-    _startPolling();
+    if (!isDisposed) _startPolling();
   }
 
   void _startPolling() {
@@ -82,9 +86,11 @@ class ConfigService extends StatefulService<ConfigState> {
   Future<void> _fetchConfig() async {
     state = state.copyWith(isLoading: true);
     try {
-      final config = await ApiClient.getConfig();
+      final config = await _load();
+      if (isDisposed) return;
       state = state.copyWith(config: config, isLoading: false);
     } catch (e) {
+      if (isDisposed) return;
       state = state.copyWith(isLoading: false);
     }
   }
@@ -115,5 +121,6 @@ class ConfigService extends StatefulService<ConfigState> {
   Future<void> onDispose() async {
     _refreshTimer?.cancel();
     _refreshTimer = null;
+    await super.onDispose();
   }
 }

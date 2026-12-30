@@ -18,10 +18,12 @@ class QueryBuilder<TData, TError> extends StatefulWidget {
       builder;
 
   /// Time after which data is considered stale
-  final StaleTime staleTime;
+  final StaleTime? _staleTime;
+  StaleTime get staleTime => _staleTime ?? StaleTime.zero;
 
   /// How long inactive query data remains in cache before removal
-  final CacheTime cacheTime;
+  final CacheTime? _cacheTime;
+  CacheTime get cacheTime => _cacheTime ?? CacheTime.defaultTime;
 
   /// Whether the query is enabled
   final bool enabled;
@@ -30,7 +32,8 @@ class QueryBuilder<TData, TError> extends StatefulWidget {
   final Duration? refetchInterval;
 
   /// Number of retries
-  final int retry;
+  final int? _retry;
+  int get retry => _retry ?? 3;
 
   /// Placeholder data
   final TData? placeholderData;
@@ -40,13 +43,15 @@ class QueryBuilder<TData, TError> extends StatefulWidget {
     required this.queryKey,
     required this.queryFn,
     required this.builder,
-    this.staleTime = StaleTime.zero,
-    this.cacheTime = CacheTime.defaultTime,
+    StaleTime? staleTime,
+    CacheTime? cacheTime,
     this.enabled = true,
     this.refetchInterval,
-    this.retry = 3,
+    int? retry,
     this.placeholderData,
-  });
+  })  : _staleTime = staleTime,
+        _cacheTime = cacheTime,
+        _retry = retry;
 
   @override
   State<QueryBuilder<TData, TError>> createState() =>
@@ -55,88 +60,67 @@ class QueryBuilder<TData, TError> extends StatefulWidget {
 
 class _QueryBuilderState<TData, TError>
     extends State<QueryBuilder<TData, TError>> {
-  late QueryClient _client;
-  late QueryObserver<TData, TError> _observer;
-  QueryResult<TData, TError>? _result;
+  QueryClient? _client;
+  QueryObserver<TData, TError>? _observer;
   StreamSubscription? _subscription;
-
-  @override
-  void initState() {
-    super.initState();
-  }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _client = QueryClientProvider.of(context);
-    _setupObserver();
+    final client = QueryClientProvider.of(context);
+    if (client != _client) {
+      _client = client;
+      _setupObserver();
+    }
   }
+
+  QueryOptions<TData, TError> get _options => QueryOptions<TData, TError>(
+        queryKey: widget.queryKey,
+        queryFn: widget.queryFn,
+        staleTime: widget._staleTime,
+        cacheTime: widget._cacheTime,
+        enabled: widget.enabled,
+        refetchInterval: widget.refetchInterval,
+        retry: widget._retry,
+        placeholderData: widget.placeholderData != null
+            ? PlaceholderValue(widget.placeholderData as TData)
+            : null,
+      );
 
   void _setupObserver() {
     _subscription?.cancel();
-
-    final options = QueryOptions<TData, TError>(
-      queryKey: widget.queryKey,
-      queryFn: widget.queryFn,
-      staleTime: widget.staleTime,
-      cacheTime: widget.cacheTime,
-      enabled: widget.enabled,
-      refetchInterval: widget.refetchInterval,
-      retry: widget.retry,
-      placeholderData: widget.placeholderData != null
-          ? PlaceholderValue(widget.placeholderData as TData)
-          : null,
+    _observer?.destroy();
+    final observer = _observer = QueryObserver<TData, TError>(
+      cache: _client!.queryCache,
+      options: _options,
     );
-
-    _observer = QueryObserver<TData, TError>(
-      cache: _client.queryCache,
-      options: options,
-    );
-
-    _subscription = _observer.stream.listen((result) {
-      if (mounted) {
-        setState(() => _result = result);
-      }
+    _subscription = observer.stream.listen((_) {
+      if (mounted && identical(observer, _observer)) setState(() {});
     });
-
-    // Start observing
-    _observer.start().then((result) {
-      if (mounted) {
-        setState(() => _result = result);
-      }
-    });
+    observer.start().ignore();
   }
 
   @override
   void didUpdateWidget(QueryBuilder<TData, TError> oldWidget) {
     super.didUpdateWidget(oldWidget);
-
-    // Check if options changed
-    if (widget.queryKey.toString() != oldWidget.queryKey.toString() ||
-        widget.enabled != oldWidget.enabled ||
-        widget.refetchInterval != oldWidget.refetchInterval) {
+    if (!QueryKeyUtils.equals(widget.queryKey, oldWidget.queryKey) ||
+        widget.enabled != oldWidget.enabled) {
       _setupObserver();
+    } else {
+      _observer?.setOptions(_options);
     }
   }
 
   @override
   void dispose() {
     _subscription?.cancel();
-    _observer.destroy();
+    _observer?.destroy();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final result = _result ??
-        QueryResult<TData, TError>.loading(
-          refetch: () async {
-            final r = await _observer.fetch();
-            final dynamic d = r;
-            return d;
-          },
-        );
-    return widget.builder(context, result);
+    return widget.builder(context, _observer!.currentResult!);
   }
 }
 

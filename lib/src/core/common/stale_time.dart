@@ -25,6 +25,7 @@ class StaleTime {
 
   /// Check if data is stale based on when it was last updated
   bool isStale(DateTime dataUpdatedAt) {
+    if (this == zero) return true;
     if (this == infinity) return false;
     return DateTime.now().difference(dataUpdatedAt) > duration;
   }

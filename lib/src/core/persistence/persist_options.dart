@@ -27,15 +27,9 @@ class PersistOptions<TData> {
   /// If null, data never expires (unless manually cleared).
   final Duration? maxAge;
 
-  /// Whether to persist error state alongside data.
-  /// Default: false (only success data is persisted).
-  ///
-  /// When true, the last error is also saved. On hydration:
-  /// - If data exists, it's restored (even if there was an error)
-  /// - The error state is NOT restored (query starts fresh)
-  ///
-  /// This is useful for offline scenarios where you want to show
-  /// stale data even if the last fetch failed.
+  /// Whether a failed refresh should save the last value with status 'error'.
+  /// Only the status is stored. Hydration restores the data without the
+  /// exception. Initial failures without data have nothing to persist.
   final bool persistErrors;
 
   /// Key prefix for namespacing persisted queries.

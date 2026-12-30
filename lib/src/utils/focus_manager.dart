@@ -3,8 +3,8 @@ import 'package:flutter/widgets.dart';
 import '../core/query_client.dart';
 import '../core/common/common.dart';
 
-import 'focus_manager_web.dart' if (dart.library.io) 'focus_manager_io.dart'
-    as platform;
+import 'focus_manager_io.dart'
+    if (dart.library.js_interop) 'focus_manager_web.dart' as platform;
 
 /// Manages app lifecycle and focus state for automatic refetching
 class QueryFocusManager with WidgetsBindingObserver {

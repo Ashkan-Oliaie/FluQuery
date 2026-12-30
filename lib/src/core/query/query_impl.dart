@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:collection/collection.dart';
 import '../common/common.dart';
 import 'query_state.dart';
 import 'query_options.dart';
@@ -30,6 +31,9 @@ class Retryer {
       try {
         return await fn();
       } catch (error) {
+        if (error is QueryCancelledException || signal?.isCancelled == true) {
+          throw const QueryCancelledException();
+        }
         failureCount++;
 
         final canRetry = shouldRetry?.call(failureCount, error) ??
@@ -43,7 +47,19 @@ class Retryer {
         FluQueryLogger.debug(
             'Query retry $failureCount after ${delay.inMilliseconds}ms');
 
-        await Future.delayed(delay);
+        final ready = Completer<void>();
+        final timer = Timer(delay, ready.complete);
+        void stopWaiting() {
+          timer.cancel();
+          if (!ready.isCompleted) ready.complete();
+        }
+
+        signal?.addListener(stopWaiting);
+        try {
+          await ready.future;
+        } finally {
+          signal?.removeListener(stopWaiting);
+        }
       }
     }
   }
@@ -57,6 +73,9 @@ class Query<TData, TError> {
   QueryState<TData, TError> _state;
   CancellationToken? _currentCancellationToken;
   Timer? _cacheTimer;
+  final bool Function()? _isOnline;
+  final void Function(Query)? _onUpdate;
+  final void Function(Query)? _onFetchError;
 
   // Use dynamic to avoid web type issues with callbacks
   final List<void Function(dynamic)> _observers = [];
@@ -77,7 +96,13 @@ class Query<TData, TError> {
     String? queryHash,
     QueryState<TData, TError>? initialState,
     QueryOptions<TData, TError>? options,
-  })  : queryHash = queryHash ?? QueryKeyUtils.hashKey(queryKey),
+    bool Function()? isOnline,
+    void Function(Query)? onUpdate,
+    void Function(Query)? onFetchError,
+  })  : _isOnline = isOnline,
+        _onUpdate = onUpdate,
+        _onFetchError = onFetchError,
+        queryHash = queryHash ?? QueryKeyUtils.hashKey(queryKey),
         _state = initialState ?? QueryState<TData, TError>(),
         _mergedOptions = options {
     // Apply initial data if provided
@@ -173,49 +198,20 @@ class Query<TData, TError> {
       return;
     }
 
-    final first = _observerOptions.first;
-
-    // Start with first observer's values
-    Duration shortestStaleTime = first.staleTime.duration;
-    Duration longestCacheTime = first.cacheTime.duration;
-    int highestRetry = first.retry;
-    RetryDelayFn retryDelay = first.retryDelay;
-    QueryFn<TData>? queryFn = first.queryFn ?? _mergedOptions?.queryFn;
-
-    // Merge with other observers
-    for (int i = 1; i < _observerOptions.length; i++) {
-      final opts = _observerOptions[i];
-
-      // Shortest staleTime (most conservative - data stales faster)
-      if (opts.staleTime.duration < shortestStaleTime) {
-        shortestStaleTime = opts.staleTime.duration;
-      }
-
-      // Longest cacheTime (keep in cache for whoever needs it longest)
-      if (opts.cacheTime.duration > longestCacheTime) {
-        longestCacheTime = opts.cacheTime.duration;
-      }
-
-      // Highest retry count
-      if (opts.retry > highestRetry) {
-        highestRetry = opts.retry;
-      }
-
-      // Use first non-null queryFn
-      queryFn ??= opts.queryFn;
-    }
-
-    _mergedOptions = QueryOptions<TData, TError>(
-      queryKey: first.queryKey,
-      queryFn: queryFn,
-      staleTime: StaleTime(shortestStaleTime),
-      cacheTime: CacheTime(longestCacheTime),
-      retry: highestRetry,
-      retryDelay: retryDelay,
-      // These are observer-specific, use defaults at query level
-      refetchOnWindowFocus: true,
-      refetchOnReconnect: true,
-      refetchOnMount: true,
+    final enabled = _observerOptions.where((o) => o.enabled).toList();
+    final active = enabled.isEmpty ? _observerOptions : enabled;
+    final first = active.first;
+    final stale = active.map((o) => o.staleTime.duration).min;
+    final keep = _observerOptions.map((o) => o.cacheTime.duration).max;
+    _mergedOptions = first.copyWith(
+      queryFn: active.map((o) => o.queryFn).nonNulls.firstOrNull ??
+          _mergedOptions?.queryFn,
+      staleTime: StaleTime(stale),
+      cacheTime: CacheTime(keep),
+      retry: active.map((o) => o.retry).max,
+      enabled: enabled.isNotEmpty,
+      refetchOnWindowFocus: enabled.any((o) => o.refetchOnWindowFocus),
+      refetchOnReconnect: enabled.any((o) => o.refetchOnReconnect),
     );
   }
 
@@ -252,7 +248,8 @@ class Query<TData, TError> {
 
   /// Notify all observers of state change
   void _notifyObservers() {
-    for (final observer in _observers) {
+    _onUpdate?.call(this);
+    for (final observer in _observers.toList()) {
       observer(_state);
     }
   }
@@ -263,118 +260,127 @@ class Query<TData, TError> {
     _notifyObservers();
   }
 
-  /// Fetch data for this query - returns Object? to avoid web type issues
-  ///
-  /// IMPORTANT: This method never throws for network/data errors.
-  /// Errors are stored in state and can be checked via state.hasError.
-  /// This prevents unhandled promise rejections when futures are shared.
+  /// Concurrent callers share work but can choose how to receive failures.
+  /// Background refreshes keep their last successful value on error.
   Future<Object?> fetch({
     QueryFn<TData>? queryFn,
     bool forceRefetch = false,
+    bool? throwOnError,
   }) async {
-    final fn = queryFn ?? _mergedOptions?.queryFn;
-    if (fn == null) {
-      throw StateError('No queryFn provided for query: $queryKey');
-    }
-
-    // If a fetch is already in progress and we don't need to force,
-    // wait for it to complete. We wrap in try-catch because the shared
-    // future might throw, but we don't want to propagate to multiple callers.
-    if (_currentFetch != null && !forceRefetch) {
-      try {
-        return await _currentFetch!;
-      } catch (_) {
-        // Error was already handled by the original fetch initiator.
-        // Return cached data or null - caller should check state.hasError
-        return _state.hasData ? _state.rawData : null;
+    final options = _mergedOptions;
+    final mode = options?.networkMode ?? NetworkMode.online;
+    if (mode == NetworkMode.always ||
+        (mode == NetworkMode.offlineFirst && _isOnline?.call() == false)) {
+      if (forceRefetch && _state.isFetching) cancel();
+      if (mode == NetworkMode.offlineFirst &&
+          !_state.isPaused &&
+          (forceRefetch || isStale)) {
+        _setState(_state.copyWith(fetchStatus: FetchStatus.paused));
       }
+      if (!_state.hasData && (throwOnError ?? options?.throwOnError ?? false)) {
+        throw StateError('No cached value for $queryKey');
+      }
+      return _state.rawData;
     }
 
-    // Check if we should skip fetch (not stale and has data)
-    if (!forceRefetch && !isStale && _state.hasData) {
-      return _state.data;
+    var request = _currentFetch;
+    if (request == null || forceRefetch) {
+      if (!forceRefetch && !isStale && _state.hasData) return _state.rawData;
+      final fn = queryFn ?? options?.queryFn;
+      if (fn == null) {
+        throw StateError('No queryFn provided for query: $queryKey');
+      }
+
+      // Install ownership before notifying listeners. A listener can request
+      // another fetch synchronously, even when the transport ignores cancel().
+      final previous = _currentCancellationToken;
+      final token = CancellationToken();
+      final pending = Completer<Object?>();
+      _currentCancellationToken = token;
+      request = _currentFetch = pending.future;
+      previous?.cancel();
+      // A transport may ignore the signal and never settle. Release callers
+      // immediately while _execute guards any late cache writes.
+      final cancelled = Completer<Never>();
+      void stop() => cancelled.completeError(const QueryCancelledException());
+      token.addListener(stop);
+      pending.complete(Future.any<Object?>([
+        _execute(fn, token, options),
+        cancelled.future,
+      ]).whenComplete(() => token.removeListener(stop)));
     }
-
-    _currentCancellationToken = CancellationToken();
-
-    _setState(_state.copyWith(
-      fetchStatus: FetchStatus.fetching,
-      clearError: true,
-    ));
-
-    final context = QueryFnContext(
-      queryKey: queryKey,
-      signal: _currentCancellationToken,
-      meta: _mergedOptions?.meta ?? {},
-    );
-
-    // Use Retryer - cast result to Object? to avoid web generic issues
-    final retryer = Retryer(
-      fn: () async {
-        final dynamic result = await fn(context);
-        return result as Object?;
-      },
-      retryCount: _mergedOptions?.retry ?? 3,
-      retryDelay: _mergedOptions?.retryDelay ?? defaultRetryDelay,
-      signal: _currentCancellationToken,
-    );
-
-    _currentFetch = retryer.run();
 
     try {
-      final rawData = await _currentFetch!;
-
-      // Set state with raw data
-      _state = _state.withSuccess(rawData);
-      _notifyObservers();
-
-      // Trigger persistence callback if registered
-      onDataSuccess?.call(queryKey, rawData, _state.dataUpdatedAt);
-
-      FluQueryLogger.debug('Query success: $queryKey');
-      return rawData;
-    } catch (error, stackTrace) {
-      if (error is QueryCancelledException) {
-        _setState(_state.copyWith(
-          fetchStatus: FetchStatus.idle,
-        ));
+      return await request;
+    } catch (error) {
+      if (error is QueryCancelledException ||
+          (throwOnError ?? options?.throwOnError ?? false)) {
         rethrow;
       }
-
-      FluQueryLogger.error('Query error: $queryKey', error, stackTrace);
-
-      // Store error in state, but KEEP existing data for offline/fallback scenarios
-      // If we have cached data, status stays 'success' but we track the error
-      final hasExistingData = _state.hasData;
-      _state = QueryState<TData, TError>(
-        data: hasExistingData ? _state.rawData : null,
-        dataUpdateCount: _state.dataUpdateCount,
-        dataUpdatedAt: _state.dataUpdatedAt,
-        error: error,
-        errorUpdateCount: _state.errorUpdateCount + 1,
-        errorUpdatedAt: DateTime.now(),
-        fetchFailureCount: _state.fetchFailureCount + 1,
-        fetchFailureReason: error,
-        // Keep success status if we have data (stale-while-revalidate pattern)
-        status: hasExistingData ? QueryStatus.success : QueryStatus.error,
-        fetchStatus: FetchStatus.idle,
-        isInvalidated: _state.isInvalidated,
-      );
-      _notifyObservers();
-
-      // Don't rethrow - error is stored in state
-      // Callers can check state.hasError or state.fetchFailureReason
-      // This prevents unhandled promise rejections in async contexts
-      return hasExistingData ? _state.rawData : null;
-    } finally {
-      _currentFetch = null;
+      return _state.rawData;
     }
   }
 
-  /// Cancel the current fetch
+  Future<Object?> _execute(QueryFn<TData> fn, CancellationToken token,
+      QueryOptions<TData, TError>? options) async {
+    bool ownsRequest() =>
+        identical(_currentCancellationToken, token) && !token.isCancelled;
+    try {
+      if (!ownsRequest()) throw const QueryCancelledException();
+      _setState(
+          _state.copyWith(fetchStatus: FetchStatus.fetching, clearError: true));
+      final context = QueryFnContext(
+        queryKey: queryKey,
+        signal: token,
+        meta: options?.meta ?? {},
+      );
+      final result = await Retryer(
+        fn: () async => await fn(context),
+        retryCount: options?.retry ?? 3,
+        retryDelay: options?.retryDelay ?? defaultRetryDelay,
+        signal: token,
+      ).run();
+
+      if (!ownsRequest()) throw const QueryCancelledException();
+      final reuse = (options?.structuralSharing ?? true) &&
+          _state.rawData.runtimeType == result.runtimeType &&
+          const DeepCollectionEquality().equals(_state.rawData, result);
+      final data = reuse ? _state.rawData : result;
+      _state = _state.withSuccess(data);
+      onDataSuccess?.call(queryKey, data, _state.dataUpdatedAt);
+      _notifyObservers();
+      return data;
+    } catch (error, stackTrace) {
+      if (!ownsRequest()) throw const QueryCancelledException();
+      if (error is QueryCancelledException) {
+        _setState(_state.copyWith(fetchStatus: FetchStatus.idle));
+        rethrow;
+      }
+      FluQueryLogger.error('Query error: $queryKey', error, stackTrace);
+      final failed = _state.withError(error);
+      _state = _state.hasData
+          ? failed.copyWith(status: QueryStatus.success)
+          : failed;
+      _onFetchError?.call(this);
+      _notifyObservers();
+      rethrow;
+    } finally {
+      if (identical(_currentCancellationToken, token)) {
+        _currentCancellationToken = null;
+        _currentFetch = null;
+      }
+    }
+  }
+
+  /// Detach first so a late completion cannot affect a replacement request.
   void cancel() {
-    _currentCancellationToken?.cancel();
+    final token = _currentCancellationToken;
     _currentCancellationToken = null;
+    _currentFetch = null;
+    if (_state.isFetching || _state.isPaused) {
+      _setState(_state.copyWith(fetchStatus: FetchStatus.idle));
+    }
+    token?.cancel();
   }
 
   /// Invalidate the query (mark as stale)
@@ -420,6 +426,7 @@ class Query<TData, TError> {
 
   /// Schedule garbage collection
   void _scheduleGc() {
+    if (_onGc == null) return;
     _cacheTimer?.cancel();
     final cacheTime = _mergedOptions?.cacheTime ?? CacheTime.defaultTime;
     FluQueryLogger.debug(
@@ -452,9 +459,11 @@ class Query<TData, TError> {
 
   /// Destroy the query
   void destroy() {
+    _observers.clear();
+    _observerOptions.clear();
     cancel();
     _cacheTimer?.cancel();
-    _observers.clear();
+    _onGc = null;
   }
 
   @override

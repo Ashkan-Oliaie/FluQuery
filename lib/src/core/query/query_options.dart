@@ -10,21 +10,26 @@ class QueryOptions<TData, TError> {
   final QueryFn<TData>? queryFn;
 
   /// Time after which data is considered stale
-  final StaleTime staleTime;
+  StaleTime get staleTime => _staleTime ?? StaleTime.zero;
+  final StaleTime? _staleTime;
 
   /// How long inactive query data remains in cache before being removed.
   /// When no components are observing a query, this determines how long
   /// the cached data is kept before garbage collection.
-  final CacheTime cacheTime;
+  CacheTime get cacheTime => _cacheTime ?? CacheTime.defaultTime;
+  final CacheTime? _cacheTime;
 
   /// Whether to refetch on window focus
-  final bool refetchOnWindowFocus;
+  bool get refetchOnWindowFocus => _refetchOnWindowFocus ?? true;
+  final bool? _refetchOnWindowFocus;
 
   /// Whether to refetch on reconnect
-  final bool refetchOnReconnect;
+  bool get refetchOnReconnect => _refetchOnReconnect ?? true;
+  final bool? _refetchOnReconnect;
 
   /// Whether to refetch on mount
-  final bool refetchOnMount;
+  bool get refetchOnMount => _refetchOnMount ?? true;
+  final bool? _refetchOnMount;
 
   /// Polling interval (null = no polling)
   final Duration? refetchInterval;
@@ -33,13 +38,16 @@ class QueryOptions<TData, TError> {
   final bool refetchIntervalInBackground;
 
   /// Number of retries on failure
-  final int retry;
+  int get retry => _retry ?? 3;
+  final int? _retry;
 
   /// Delay between retries
-  final RetryDelayFn retryDelay;
+  RetryDelayFn get retryDelay => _retryDelay ?? defaultRetryDelay;
+  final RetryDelayFn? _retryDelay;
 
   /// Network mode
-  final NetworkMode networkMode;
+  NetworkMode get networkMode => _networkMode ?? NetworkMode.online;
+  final NetworkMode? _networkMode;
 
   /// Whether the query is enabled
   final bool enabled;
@@ -57,10 +65,12 @@ class QueryOptions<TData, TError> {
   final Map<String, dynamic> meta;
 
   /// Behavior for structural sharing
-  final bool structuralSharing;
+  bool get structuralSharing => _structuralSharing ?? true;
+  final bool? _structuralSharing;
 
   /// Throw errors instead of returning them
-  final bool throwOnError;
+  bool get throwOnError => _throwOnError ?? false;
+  final bool? _throwOnError;
 
   /// Persistence options for this query.
   /// When set, query data will be persisted to storage and restored on app restart.
@@ -68,8 +78,8 @@ class QueryOptions<TData, TError> {
   /// Example:
   /// ```dart
   /// useQuery<List<Todo>, Error>(
-  ///   ['todos'],
-  ///   () => api.getTodos(),
+  ///   queryKey: ['todos'],
+  ///   queryFn: (_) => api.getTodos(),
   ///   persist: PersistOptions(
   ///     serializer: TodoListSerializer(),
   ///     maxAge: Duration(days: 7),
@@ -81,25 +91,34 @@ class QueryOptions<TData, TError> {
   const QueryOptions({
     required this.queryKey,
     this.queryFn,
-    this.staleTime = StaleTime.zero,
-    this.cacheTime = CacheTime.defaultTime,
-    this.refetchOnWindowFocus = true,
-    this.refetchOnReconnect = true,
-    this.refetchOnMount = true,
+    StaleTime? staleTime,
+    CacheTime? cacheTime,
+    bool? refetchOnWindowFocus,
+    bool? refetchOnReconnect,
+    bool? refetchOnMount,
     this.refetchInterval,
     this.refetchIntervalInBackground = false,
-    this.retry = 3,
-    this.retryDelay = defaultRetryDelay,
-    this.networkMode = NetworkMode.online,
+    int? retry,
+    RetryDelayFn? retryDelay,
+    NetworkMode? networkMode,
     this.enabled = true,
     this.placeholderData,
     this.initialData,
     this.initialDataUpdatedAt,
     this.meta = const {},
-    this.structuralSharing = true,
-    this.throwOnError = false,
+    bool? structuralSharing,
+    bool? throwOnError,
     this.persist,
-  });
+  })  : _staleTime = staleTime,
+        _cacheTime = cacheTime,
+        _refetchOnWindowFocus = refetchOnWindowFocus,
+        _refetchOnReconnect = refetchOnReconnect,
+        _refetchOnMount = refetchOnMount,
+        _retry = retry,
+        _retryDelay = retryDelay,
+        _networkMode = networkMode,
+        _structuralSharing = structuralSharing,
+        _throwOnError = throwOnError;
 
   /// Copy with new values
   QueryOptions<TData, TError> copyWith({
@@ -127,24 +146,24 @@ class QueryOptions<TData, TError> {
     return QueryOptions<TData, TError>(
       queryKey: queryKey ?? this.queryKey,
       queryFn: queryFn ?? this.queryFn,
-      staleTime: staleTime ?? this.staleTime,
-      cacheTime: cacheTime ?? this.cacheTime,
-      refetchOnWindowFocus: refetchOnWindowFocus ?? this.refetchOnWindowFocus,
-      refetchOnReconnect: refetchOnReconnect ?? this.refetchOnReconnect,
-      refetchOnMount: refetchOnMount ?? this.refetchOnMount,
+      staleTime: staleTime ?? _staleTime,
+      cacheTime: cacheTime ?? _cacheTime,
+      refetchOnWindowFocus: refetchOnWindowFocus ?? _refetchOnWindowFocus,
+      refetchOnReconnect: refetchOnReconnect ?? _refetchOnReconnect,
+      refetchOnMount: refetchOnMount ?? _refetchOnMount,
       refetchInterval: refetchInterval ?? this.refetchInterval,
       refetchIntervalInBackground:
           refetchIntervalInBackground ?? this.refetchIntervalInBackground,
-      retry: retry ?? this.retry,
-      retryDelay: retryDelay ?? this.retryDelay,
-      networkMode: networkMode ?? this.networkMode,
+      retry: retry ?? _retry,
+      retryDelay: retryDelay ?? _retryDelay,
+      networkMode: networkMode ?? _networkMode,
       enabled: enabled ?? this.enabled,
       placeholderData: placeholderData ?? this.placeholderData,
       initialData: initialData ?? this.initialData,
       initialDataUpdatedAt: initialDataUpdatedAt ?? this.initialDataUpdatedAt,
       meta: meta ?? this.meta,
-      structuralSharing: structuralSharing ?? this.structuralSharing,
-      throwOnError: throwOnError ?? this.throwOnError,
+      structuralSharing: structuralSharing ?? _structuralSharing,
+      throwOnError: throwOnError ?? _throwOnError,
       persist: persist ?? this.persist,
     );
   }
@@ -179,26 +198,18 @@ class DefaultQueryOptions {
   /// Apply defaults to query options
   QueryOptions<TData, TError> apply<TData, TError>(
       QueryOptions<TData, TError> options) {
-    return QueryOptions<TData, TError>(
-      queryKey: options.queryKey,
-      queryFn: options.queryFn,
-      staleTime: options.staleTime,
-      cacheTime: options.cacheTime,
-      refetchOnWindowFocus: options.refetchOnWindowFocus,
-      refetchOnReconnect: options.refetchOnReconnect,
-      refetchOnMount: options.refetchOnMount,
-      refetchInterval: options.refetchInterval,
-      refetchIntervalInBackground: options.refetchIntervalInBackground,
-      retry: options.retry,
-      retryDelay: options.retryDelay,
-      networkMode: options.networkMode,
-      enabled: options.enabled,
-      placeholderData: options.placeholderData,
-      initialData: options.initialData,
-      initialDataUpdatedAt: options.initialDataUpdatedAt,
-      meta: options.meta,
-      structuralSharing: options.structuralSharing,
-      throwOnError: options.throwOnError,
+    return options.copyWith(
+      staleTime: options._staleTime ?? staleTime,
+      cacheTime: options._cacheTime ?? cacheTime,
+      refetchOnWindowFocus:
+          options._refetchOnWindowFocus ?? refetchOnWindowFocus,
+      refetchOnReconnect: options._refetchOnReconnect ?? refetchOnReconnect,
+      refetchOnMount: options._refetchOnMount ?? refetchOnMount,
+      retry: options._retry ?? retry,
+      retryDelay: options._retryDelay ?? retryDelay,
+      networkMode: options._networkMode ?? networkMode,
+      structuralSharing: options._structuralSharing ?? structuralSharing,
+      throwOnError: options._throwOnError ?? throwOnError,
     );
   }
 }

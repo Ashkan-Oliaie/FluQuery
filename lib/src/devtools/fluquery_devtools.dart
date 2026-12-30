@@ -11,7 +11,7 @@ import 'widgets/devtools_panel.dart';
 /// ```dart
 /// MaterialApp(
 ///   builder: (context, child) {
-///     return FluQueryDevtools(child: child!);
+///     return FluQueryDevtools(client: client, child: child!);
 ///   },
 ///   home: MyHomePage(),
 /// )
@@ -27,10 +27,10 @@ import 'widgets/devtools_panel.dart';
 /// ```
 ///
 /// Features:
-/// - View all cached queries, services, and stores
+/// - View all cached queries, mutations and services
 /// - See stale vs fresh queries at a glance
 /// - Manually refetch, invalidate, or reset queries
-/// - View retry history and cache timers
+/// - Check observer counts and last update times
 /// - Drag to move, resize from edges
 /// - Mobile-friendly: auto full-width on small screens
 ///

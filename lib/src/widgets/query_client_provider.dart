@@ -66,6 +66,21 @@ class _QueryClientProviderState extends State<QueryClientProvider> {
   @override
   void initState() {
     super.initState();
+    _attach();
+  }
+
+  @override
+  void didUpdateWidget(QueryClientProvider oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.client != oldWidget.client ||
+        widget.manageFocus != oldWidget.manageFocus ||
+        widget.manageConnectivity != oldWidget.manageConnectivity) {
+      _detach(oldWidget.client);
+      _attach();
+    }
+  }
+
+  void _attach() {
     widget.client.mount();
 
     if (widget.manageFocus) {
@@ -79,11 +94,17 @@ class _QueryClientProviderState extends State<QueryClientProvider> {
     }
   }
 
-  @override
-  void dispose() {
+  void _detach(QueryClient client) {
     _focusManager?.dispose();
     _connectivityManager?.dispose();
-    widget.client.unmount();
+    _focusManager = null;
+    _connectivityManager = null;
+    client.unmount();
+  }
+
+  @override
+  void dispose() {
+    _detach(widget.client);
     super.dispose();
   }
 
@@ -102,6 +123,7 @@ class _QueryClientProviderState extends State<QueryClientProvider> {
           widget.showDevtools ?? widget.client.config.enableDevtools;
       if (showDevtools) {
         child = FluQueryDevtools(
+          key: ObjectKey(widget.client),
           client: widget.client,
           child: child,
         );

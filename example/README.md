@@ -1,154 +1,57 @@
-# FluQuery Example App
+# FluQuery examples
 
-A comprehensive example app demonstrating all features of the FluQuery package.
+Use Flutter 3.32 or later. The commands below assume a fresh terminal in the repository root.
 
-## 🚀 Getting Started
+## Try one shared request
 
-### Prerequisites
+```sh
+cd example
+flutter pub get
+flutter run -d chrome -t lib/quick_start.dart
+```
 
-- Flutter SDK 3.7.0 or higher
-- Dart SDK 3.2.0 or higher
+[The gate demo](lib/quick_start.dart) uses local data. Tap **Change gate** and watch both readers retain the previous gate until the refresh completes. The debug inspector shows a single cache entry. [The test](test/quick_start_test.dart) checks that each change makes exactly one new request.
 
-### Running the Backend
+## Explore the gallery
 
-The example app requires a backend server to be running:
+The default entry point uses a local [Dart REST server](../backend/README.md) for several demos. Start it in the first terminal.
 
-```bash
+```sh
 cd backend
 dart pub get
 dart run bin/server.dart
 ```
 
-The server will start at `http://localhost:8080`.
+In a second terminal, launch the app.
 
-#### Available Endpoints
-
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/health` | GET | Health check |
-| `/api/todos` | GET, POST | List/create todos |
-| `/api/todos/:id` | GET, PUT, DELETE | CRUD single todo |
-| `/api/posts` | GET | Paginated posts (?page=1&limit=10) |
-| `/api/posts/:id` | GET | Single post |
-| `/api/users` | GET | List users |
-| `/api/users/:id` | GET | Single user |
-| `/api/users/:id/posts` | GET | User's posts |
-| `/api/users/search` | GET | Search users (?q=query) |
-| `/api/time` | GET | Server time (for polling demo) |
-
-### Running the Flutter App
-
-```bash
+```sh
 cd example
 flutter pub get
-flutter run -d chrome  # or -d macos, -d ios, -d android
+flutter run -d chrome
 ```
 
-## 📱 Examples
+The client defaults to `http://localhost:8080`. Check `/health` if requests fail. To use an Android emulator, set `ApiConfig.setBaseUrl('http://10.0.2.2:8080')` before the app starts. For a physical device, use an address it can reach.
 
-### 1. Basic Query
-Demonstrates the fundamental `useQuery` hook with:
-- Loading and error states
-- Automatic caching
-- Manual refetch
-- Cache invalidation
-- Stale time configuration
+| Scenario | Starting point |
+| --- | --- |
+| Loading, errors and freshness | [Basic query](lib/examples/basic_query/basic_query_example.dart) |
+| Saving data | [Mutation](lib/examples/mutation/mutation_example.dart) |
+| Loading another page | [Infinite query](lib/examples/infinite_query/infinite_query_example.dart) |
+| Waiting on a prerequisite | [Dependent queries](lib/examples/dependent_queries/dependent_queries_example.dart) |
+| Refreshing on a timer | [Polling](lib/examples/polling/polling_example.dart) |
+| Keeping a previous value for rollback | [Optimistic update](lib/examples/optimistic_update/optimistic_update_example.dart) |
+| Controlling overlapping responses | [Race conditions](lib/examples/race_condition/race_condition_example.dart) |
+| Restoring saved reads | [Persistence](lib/examples/persistence/persistence_example.dart) |
+| Managing local state | [Task services](lib/examples/task_manager/task_service.dart) |
 
-### 2. Mutations
-Shows how to perform data mutations with:
-- Create, update, and delete operations
-- Per-item loading states
-- Automatic cache invalidation after mutation
-- Error handling
+## Run the checks
 
-### 3. Infinite Queries
-Implements infinite scroll pagination:
-- Load more functionality
-- Automatic page tracking
-- Fetching next page indicator
-- Pull-to-refresh
-
-### 4. Dependent Queries
-Demonstrates sequential queries:
-- First query fetches user data
-- Second query depends on user ID
-- Enabled/disabled state management
-
-### 5. Polling
-Real-time updates with polling:
-- Configurable refetch interval
-- Start/stop polling controls
-- Live server time display
-
-### 6. Optimistic Updates
-Instant UI updates with rollback:
-- Immediate UI feedback
-- Snapshot previous state
-- Rollback on error
-- Sync with server after mutation
-
-### 7. Race Condition Handling
-Automatic handling of concurrent requests:
-- **Search Tab**: Search-as-you-type with intentionally slower queries for shorter terms
-- **Filters Tab**: Rapid filter switching with keepPreviousData
-- **Cancellation Tab**: Manual query cancellation with CancellationToken
-
-### 8. Advanced Features
-Select, keepPreviousData, and more:
-- **Select Tab**: Transform data before returning (`useQuerySelect`)
-- **Keep Previous Tab**: Smooth transitions between queries
-- **Comparison Tab**: When to use each feature
-
-### 9. Nested Queries (Complex Example)
-Master-detail pattern with multiple related queries:
-- **List with per-item queries**: Each todo fetches its subtask count separately
-- **Modal with dependent data**: Details, subtasks, and activity log
-- **Optimistic updates**: Instant feedback when toggling subtasks
-- **Cache invalidation cascade**: Updates propagate to all related queries
-- **Real-time activity**: Auto-refreshing activity log with polling
-
-## 🔧 Configuration
-
-The example app is configured with debug logging enabled. You can see all FluQuery operations in the console:
-
-```dart
-QueryClient(
-  config: QueryClientConfig(
-    defaultOptions: DefaultQueryOptions(
-      staleTime: StaleTime(Duration(minutes: 5)),
-      retry: 3,
-    ),
-    logLevel: LogLevel.debug,  // See all logs
-  ),
-);
+```sh
+cd example
+flutter pub get
+flutter test
+flutter build web
+flutter build web --wasm
 ```
 
-## 📁 Project Structure
-
-```
-example/
-├── lib/
-│   ├── api/
-│   │   └── api_client.dart      # API client and models
-│   ├── examples/
-│   │   ├── basic_query_example.dart
-│   │   ├── mutation_example.dart
-│   │   ├── infinite_query_example.dart
-│   │   ├── dependent_queries_example.dart
-│   │   ├── polling_example.dart
-│   │   ├── optimistic_update_example.dart
-│   │   ├── race_condition_example.dart
-│   │   └── advanced_features_example.dart
-│   └── main.dart                # App entry point
-└── pubspec.yaml
-```
-
-## 🎨 UI Theme
-
-The example app uses a modern dark theme with gradient backgrounds and glass-morphism effects. Colors are inspired by popular design systems:
-
-- Primary: Indigo (`#6366F1`)
-- Success: Green (`#10B981`)
-- Warning: Orange (`#F59E0B`)
-- Error: Red (`#EF4444`)
-- Background: Deep Navy (`#0F0F1A` → `#1A1A2E`)
+The gallery smoke test supplies a local configuration, in-memory persistence and system fonts. Neither widget test requires the REST server. For the same shared-read scenario across five libraries, see the [architecture guide](../doc/architecture.md).

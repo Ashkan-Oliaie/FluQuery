@@ -20,7 +20,6 @@ class QueryClient {
   final QueryCache _queryCache;
   final MutationCache _mutationCache;
   final QueryClientConfig _config;
-  final Map<String, InfiniteQuery> _infiniteQueries = {};
 
   // Managers
   PersistenceManager? _persistenceManager;
@@ -40,6 +39,7 @@ class QueryClient {
         _mutationCache = mutationCache ?? MutationCache(),
         _config = config ?? QueryClientConfig() {
     FluQueryLogger.level = _config.logLevel;
+    _queryCache.defaults = _config.defaultOptions;
 
     // Initialize persistence manager if persister is provided
     if (persister != null) {
@@ -48,6 +48,7 @@ class QueryClient {
         queryCache: _queryCache,
       );
       _queryCache.onDataSuccess = _persistenceManager!.onQueryDataSuccess;
+      _queryCache.onFetchError = _persistenceManager!.onFetchError;
     }
   }
 
@@ -234,7 +235,8 @@ class QueryClient {
   /// Set online status
   void setOnline(bool isOnline) {
     final wasOffline = !_isOnline;
-    _isOnline = isOnline;
+    _isOnline = _queryCache.isOnline = isOnline;
+    _mutationCache.isOnline = isOnline;
 
     if (wasOffline && isOnline) {
       _onReconnect();
@@ -244,7 +246,7 @@ class QueryClient {
   /// Set focus status
   void setFocused(bool isFocused) {
     final wasFocused = _isFocused;
-    _isFocused = isFocused;
+    _isFocused = _queryCache.isFocused = isFocused;
 
     if (!wasFocused && isFocused) {
       _onWindowFocus();
@@ -258,11 +260,14 @@ class QueryClient {
     final queries = _queryCache.findAll(
       stale: true,
       predicate: (q) =>
-          q.hasObservers && (q.options?.refetchOnWindowFocus ?? true),
+          q.hasObservers &&
+          !q.isDisabled &&
+          q.options?.queryFn != null &&
+          (q.options?.refetchOnWindowFocus ?? true),
     );
 
     for (final query in queries) {
-      query.fetch();
+      query.fetch().ignore();
     }
   }
 
@@ -271,13 +276,16 @@ class QueryClient {
     FluQueryLogger.debug('Reconnect - refetching stale queries');
 
     final queries = _queryCache.findAll(
-      stale: true,
       predicate: (q) =>
-          q.hasObservers && (q.options?.refetchOnReconnect ?? true),
+          (q.isStale || q.state.isPaused) &&
+          q.hasObservers &&
+          !q.isDisabled &&
+          q.options?.queryFn != null &&
+          (q.options?.refetchOnReconnect ?? true),
     );
 
     for (final query in queries) {
-      query.fetch();
+      query.fetch(forceRefetch: query.state.isPaused).ignore();
     }
   }
 
@@ -301,9 +309,7 @@ class QueryClient {
     );
 
     final query = _queryCache.build<TData, TError>(options: options);
-    final result = await query.fetch(queryFn: queryFn);
-    final dynamic d = result;
-    return d;
+    return await query.fetch(queryFn: queryFn, throwOnError: true) as TData;
   }
 
   /// Prefetch a query
@@ -367,14 +373,19 @@ class QueryClient {
       query.invalidate();
     }
 
-    switch (refetch) {
-      case RefetchType.active:
-        final activeQueries = queries.where((q) => q.hasObservers).toList();
-        await Future.wait(activeQueries.map((q) => q.fetch()));
-      case RefetchType.all:
-        await Future.wait(queries.map((q) => q.fetch()));
-      case RefetchType.none:
-        break;
+    if (refetch == RefetchType.none) return;
+    final targets = queries.where((q) =>
+        !q.isDisabled &&
+        q.options?.queryFn != null &&
+        (refetch == RefetchType.all || q.hasObservers));
+    await Future.wait(targets.map(_refresh));
+  }
+
+  Future<void> _refresh(Query query) async {
+    try {
+      await query.fetch(forceRefetch: true);
+    } on QueryCancelledException {
+      // A later refresh or an explicit cancellation superseded this one.
     }
   }
 
@@ -389,12 +400,13 @@ class QueryClient {
       queryKey: queryKey,
       stale: stale,
       predicate: (q) {
+        if (q.isDisabled || q.options?.queryFn == null) return false;
         if (activeOnly && !q.hasObservers) return false;
         return predicate?.call(q) ?? true;
       },
     );
 
-    await Future.wait(queries.map((q) => q.fetch(forceRefetch: true)));
+    await Future.wait(queries.map(_refresh));
   }
 
   /// Cancel queries matching a filter
@@ -404,8 +416,8 @@ class QueryClient {
   }) {
     final queries = _queryCache.findAll(
       queryKey: queryKey,
-      fetching: true,
-      predicate: predicate,
+      predicate: (q) =>
+          (q.isFetching || q.state.isPaused) && (predicate?.call(q) ?? true),
     );
 
     for (final query in queries) {
@@ -465,14 +477,12 @@ class QueryClient {
   }
 
   /// Check if any mutations are pending
-  bool isMutating() {
-    return _mutationCache.mutations.any((m) => m.state.isPending);
-  }
+  bool isMutating({QueryKey? mutationKey}) =>
+      mutatingCount(mutationKey: mutationKey) != 0;
 
   /// Get count of pending mutations
-  int mutatingCount() {
-    return _mutationCache.mutations.where((m) => m.state.isPending).length;
-  }
+  int mutatingCount({QueryKey? mutationKey}) =>
+      _mutationCache.findAll(mutationKey: mutationKey, pending: true).length;
 
   // ============================================================
   // INFINITE QUERIES
@@ -483,21 +493,17 @@ class QueryClient {
       getInfiniteQuery<TData, TError, TPageParam>(
     InfiniteQueryOptions<TData, TError, TPageParam> options,
   ) {
-    final queryHash = QueryKeyUtils.hashKey(options.queryKey);
-    var query = _infiniteQueries[queryHash]
-        as InfiniteQuery<TData, TError, TPageParam>?;
-
-    if (query == null) {
-      query = InfiniteQuery<TData, TError, TPageParam>(
-        queryKey: options.queryKey,
-        options: options,
-      );
-      _infiniteQueries[queryHash] = query;
-    } else {
-      query.setOptions(options);
+    final existing =
+        _queryCache.infinite<TData, TError, TPageParam>(options.queryKey);
+    if (existing != null) {
+      existing.setOptions(options);
+      return existing;
     }
-
-    return query;
+    return InfiniteQuery<TData, TError, TPageParam>(
+      queryKey: options.queryKey,
+      options: options,
+      cache: _queryCache,
+    );
   }
 
   /// Get or create an infinite query without updating options
@@ -506,23 +512,12 @@ class QueryClient {
     required QueryKey queryKey,
     required TPageParam? initialPageParam,
   }) {
-    final queryHash = QueryKeyUtils.hashKey(queryKey);
-    var query = _infiniteQueries[queryHash]
-        as InfiniteQuery<TData, TError, TPageParam>?;
-
-    if (query == null) {
-      query = InfiniteQuery<TData, TError, TPageParam>(
-        queryKey: queryKey,
-        options: InfiniteQueryOptions<TData, TError, TPageParam>(
+    return _queryCache.infinite<TData, TError, TPageParam>(queryKey) ??
+        getInfiniteQuery(InfiniteQueryOptions<TData, TError, TPageParam>(
           queryKey: queryKey,
           queryFn: (_) => throw StateError('queryFn not set'),
           initialPageParam: initialPageParam,
-        ),
-      );
-      _infiniteQueries[queryHash] = query;
-    }
-
-    return query;
+        ));
   }
 
   /// Subscribe to a query's state changes.
@@ -541,13 +536,18 @@ class QueryClient {
     );
 
     final query = _queryCache.build<TData, TError>(options: options);
+    final resolved = defaultOptions.apply(options);
+    query.addObserverOptions(resolved);
     final unsubscribe = query.subscribe(listener);
 
     if (fetchOnSubscribe) {
       query.fetch(queryFn: queryFn).catchError((_) => null);
     }
 
-    return unsubscribe;
+    return () {
+      unsubscribe();
+      query.removeObserverOptions(resolved);
+    };
   }
 
   // ============================================================
@@ -558,7 +558,6 @@ class QueryClient {
   void clear() {
     _queryCache.clear();
     _mutationCache.clear();
-    _infiniteQueries.clear();
   }
 
   /// Dispose the client
@@ -570,9 +569,5 @@ class QueryClient {
 
     _queryCache.dispose();
     _mutationCache.dispose();
-    for (final q in _infiniteQueries.values) {
-      q.cancel();
-    }
-    _infiniteQueries.clear();
   }
 }

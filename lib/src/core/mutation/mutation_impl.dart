@@ -32,7 +32,7 @@ class MutationOptions<TData, TError, TVariables, TContext> {
   /// Network mode
   final NetworkMode networkMode;
 
-  /// Custom mutation key for deduplication
+  /// Mutation key for filtering and tracking pending operations
   final List<dynamic>? mutationKey;
 
   /// Metadata
@@ -55,6 +55,8 @@ class MutationOptions<TData, TError, TVariables, TContext> {
 /// A Mutation manages the state and lifecycle of a mutation operation
 class Mutation<TData, TError, TVariables, TContext> {
   final String mutationId;
+  final void Function(Mutation)? _onUpdate;
+  final bool Function()? _isOnline;
   MutationOptions<TData, TError, TVariables, TContext> _options;
   MutationState<TData, TError, TVariables, TContext> _state;
 
@@ -65,7 +67,11 @@ class Mutation<TData, TError, TVariables, TContext> {
     required this.mutationId,
     required MutationOptions<TData, TError, TVariables, TContext> options,
     MutationState<TData, TError, TVariables, TContext>? initialState,
-  })  : _options = options,
+    void Function(Mutation)? onUpdate,
+    bool Function()? isOnline,
+  })  : _onUpdate = onUpdate,
+        _isOnline = isOnline,
+        _options = options,
         _state = initialState ??
             MutationState<TData, TError, TVariables, TContext>();
 
@@ -93,7 +99,8 @@ class Mutation<TData, TError, TVariables, TContext> {
 
   /// Notify all observers
   void _notifyObservers() {
-    for (final observer in _observers) {
+    _onUpdate?.call(this);
+    for (final observer in _observers.toList()) {
       observer(_state);
     }
   }
@@ -106,11 +113,17 @@ class Mutation<TData, TError, TVariables, TContext> {
 
   /// Execute the mutation - returns Object? to avoid web type issues
   Future<Object?> mutate(TVariables variables) async {
+    final options = _options;
     TContext? context;
 
     try {
+      if (options.networkMode == NetworkMode.always ||
+          (options.networkMode == NetworkMode.offlineFirst &&
+              _isOnline?.call() == false)) {
+        throw StateError('Mutation blocked by network policy');
+      }
       // Call onMutate
-      context = _options.onMutate?.call(variables);
+      context = options.onMutate?.call(variables);
 
       // Use Object? for variables and context to avoid web type issues
       _setState(MutationState<TData, TError, TVariables, TContext>(
@@ -133,15 +146,15 @@ class Mutation<TData, TError, TVariables, TContext> {
 
       while (true) {
         try {
-          final dynamic result = await _options.mutationFn(variables);
+          final dynamic result = await options.mutationFn(variables);
           data = result as Object?;
           break;
         } catch (error) {
           failureCount++;
-          if (failureCount > _options.retry) {
+          if (failureCount > options.retry) {
             rethrow;
           }
-          await Future.delayed(_options.retryDelay(failureCount - 1, error));
+          await Future.delayed(options.retryDelay(failureCount - 1, error));
         }
       }
 
@@ -151,8 +164,8 @@ class Mutation<TData, TError, TVariables, TContext> {
 
       // Call callbacks with typed data
       final dynamic typedData = data;
-      _options.onSuccess?.call(typedData, variables, context);
-      _options.onSettled?.call(typedData, null, variables, context);
+      options.onSuccess?.call(typedData, variables, context);
+      options.onSettled?.call(typedData, null, variables, context);
 
       return data;
     } catch (error, stackTrace) {
@@ -162,8 +175,8 @@ class Mutation<TData, TError, TVariables, TContext> {
 
       // Call callbacks with typed error
       final dynamic typedError = error;
-      _options.onError?.call(typedError, variables, context);
-      _options.onSettled?.call(null, typedError, variables, context);
+      options.onError?.call(typedError, variables, context);
+      options.onSettled?.call(null, typedError, variables, context);
 
       rethrow;
     }

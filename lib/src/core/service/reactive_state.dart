@@ -30,9 +30,8 @@ import 'package:flutter/foundation.dart';
 /// class CartWidget extends HookWidget {
 ///   @override
 ///   Widget build(BuildContext context) {
-///     final cartItems = useServiceValue<CartService, List<CartItem>>(
-///       (cart) => cart.items,
-///     );
+///     final cart = useService<CartService>();
+///     final cartItems = useValueListenable(cart.items);
 ///     return ListView(children: cartItems.map(ItemTile.new).toList());
 ///   }
 /// }

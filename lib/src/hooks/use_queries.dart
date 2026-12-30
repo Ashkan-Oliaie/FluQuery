@@ -7,19 +7,36 @@ import '../widgets/query_client_provider.dart';
 class QueryConfig<TData, TError> {
   final QueryKey queryKey;
   final QueryFn<TData> queryFn;
-  final StaleTime staleTime;
-  final CacheTime cacheTime;
+  final StaleTime? _staleTime;
+  StaleTime get staleTime => _staleTime ?? StaleTime.zero;
+  final CacheTime? _cacheTime;
+  CacheTime get cacheTime => _cacheTime ?? CacheTime.defaultTime;
   final bool enabled;
-  final int retry;
+  final int? _retry;
+  int get retry => _retry ?? 3;
 
   const QueryConfig({
     required this.queryKey,
     required this.queryFn,
-    this.staleTime = StaleTime.zero,
-    this.cacheTime = CacheTime.defaultTime,
+    StaleTime? staleTime,
+    CacheTime? cacheTime,
     this.enabled = true,
-    this.retry = 3,
-  });
+    int? retry,
+  })  : _staleTime = staleTime,
+        _cacheTime = cacheTime,
+        _retry = retry;
+
+  QueryOptions<TData, TError> get _options => QueryOptions<TData, TError>(
+        queryKey: queryKey,
+        queryFn: queryFn,
+        staleTime: _staleTime,
+        cacheTime: _cacheTime,
+        enabled: enabled,
+        retry: _retry,
+      );
+
+  QueryObserver<TData, TError> _observer(QueryCache cache) =>
+      QueryObserver<TData, TError>(cache: cache, options: _options);
 }
 
 /// Hook for running multiple queries in parallel
@@ -29,73 +46,31 @@ List<QueryResult<dynamic, dynamic>> useQueries({
   final context = useContext();
   final client = QueryClientProvider.of(context);
 
-  // Create observers
   final observers = useMemoized(
-    () => queries.map((config) {
-      final options = QueryOptions(
-        queryKey: config.queryKey,
-        queryFn: config.queryFn,
-        staleTime: config.staleTime,
-        cacheTime: config.cacheTime,
-        enabled: config.enabled,
-        retry: config.retry,
-      );
-
-      return QueryObserver(
-        cache: client.queryCache,
-        options: options,
-      );
-    }).toList(),
-    [queries.map((q) => q.queryKey.toString()).join(',')],
+    () => [for (final query in queries) query._observer(client.queryCache)],
+    [
+      client,
+      for (final query in queries) ...[
+        QueryKeyUtils.hashKey(query.queryKey),
+        query.enabled,
+      ],
+    ],
   );
-
-  // State for results
-  final resultsState = useState<List<QueryResult<dynamic, dynamic>>>(
-    observers
-        .map((o) => QueryResult.loading(refetch: () => o.fetch()))
-        .toList(),
-  );
-
-  // Track if hook is mounted
-  final isMountedRef = useRef(true);
+  for (var i = 0; i < observers.length; i++) {
+    observers[i].setOptions(queries[i]._options);
+  }
+  final revision = useState(0);
   useEffect(() {
-    isMountedRef.value = true;
-    return () {
-      isMountedRef.value = false;
-    };
-  }, const []);
-
-  // Subscribe to all observers
-  useEffect(() {
-    final subscriptions = <int, dynamic>{};
-
-    for (var i = 0; i < observers.length; i++) {
-      final observer = observers[i];
-      final index = i;
-
-      subscriptions[index] = observer.stream.listen((result) {
-        if (isMountedRef.value) {
-          final newResults =
-              List<QueryResult<dynamic, dynamic>>.from(resultsState.value);
-          newResults[index] = result;
-          resultsState.value = newResults;
-        }
-      });
-
-      // Start observer
-      observer.start().then((result) {
-        if (isMountedRef.value) {
-          final newResults =
-              List<QueryResult<dynamic, dynamic>>.from(resultsState.value);
-          newResults[index] = result;
-          resultsState.value = newResults;
-        }
-      });
+    final subscriptions = [
+      for (final observer in observers)
+        observer.stream.listen((_) => revision.value++),
+    ];
+    for (final observer in observers) {
+      observer.start().ignore();
     }
-
     return () {
-      for (final sub in subscriptions.values) {
-        sub.cancel();
+      for (final subscription in subscriptions) {
+        subscription.cancel();
       }
       for (final observer in observers) {
         observer.destroy();
@@ -103,5 +78,5 @@ List<QueryResult<dynamic, dynamic>> useQueries({
     };
   }, [observers]);
 
-  return resultsState.value;
+  return [for (final observer in observers) observer.currentResult!];
 }
