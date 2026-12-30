@@ -26,6 +26,7 @@ FluQuery now covers app state, server-state management and dependency injection 
 - Keep the latest mutation result visible while tracking every pending submission. Run callbacks with their own results and avoid rolling back a confirmed save when a success callback throws.
 - Require `platform` 3.1.0 or newer within the 3.x series so minimum dependency resolution works on Dart 3.
 - Align the example's Android build with the pinned Flutter SDK and check a debug APK in CI.
+- Keep Devtools usable on short screens and after rotation. Fit the debug actions within the panel width.
 
 ## [1.3.4] - 2026-12-30
 

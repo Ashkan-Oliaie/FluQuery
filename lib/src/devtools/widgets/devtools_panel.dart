@@ -30,7 +30,7 @@ class DevtoolsPanel extends StatelessWidget {
         ? const BorderRadius.vertical(top: Radius.circular(16))
         : BorderRadius.circular(12);
 
-    return Material(
+    final panel = Material(
       color: const Color(0xFF0d1117),
       borderRadius: borderRadius,
       clipBehavior: Clip.antiAlias,
@@ -74,6 +74,13 @@ class DevtoolsPanel extends StatelessWidget {
         ),
       ),
     );
+    // Keep the search, results and actions reachable in short windows.
+    return LayoutBuilder(builder: (context, constraints) {
+      if (constraints.maxHeight >= 420) return panel;
+      return SingleChildScrollView(
+        child: SizedBox(height: 420, child: panel),
+      );
+    });
   }
 
   Widget _buildContent() {
@@ -659,28 +666,31 @@ class _ActionButton extends StatelessWidget {
                     danger ? const Color(0xFFf85149) : const Color(0xFF30363d),
               ),
             ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  icon,
-                  size: 14,
-                  color: danger
-                      ? const Color(0xFFf85149)
-                      : const Color(0xFF8b949e),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  label,
-                  style: TextStyle(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    icon,
+                    size: 14,
                     color: danger
                         ? const Color(0xFFf85149)
                         : const Color(0xFF8b949e),
-                    fontSize: 11,
-                    fontWeight: FontWeight.w500,
                   ),
-                ),
-              ],
+                  const SizedBox(width: 6),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      color: danger
+                          ? const Color(0xFFf85149)
+                          : const Color(0xFF8b949e),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

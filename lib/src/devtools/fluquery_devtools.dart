@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -76,7 +78,7 @@ class _FluQueryDevtoolsState extends State<FluQueryDevtools> {
   double _panelY = 0;
   double _panelWidth = 420;
   double _panelHeight = 500;
-  bool _positionInitialized = false;
+  Size? _layoutSize;
 
   static const double _minWidth = 320;
   static const double _minHeight = 300;
@@ -89,21 +91,22 @@ class _FluQueryDevtoolsState extends State<FluQueryDevtools> {
   }
 
   void _initializePanelPosition(Size screenSize) {
-    if (_positionInitialized) return;
-    _positionInitialized = true;
+    if (_layoutSize == screenSize) return;
+    _layoutSize = screenSize;
 
     final isMobile = screenSize.width < _mobileBreakpoint;
-
+    final maxHeight = math.min(_maxHeight, screenSize.height);
+    final minHeight = math.min(_minHeight, maxHeight);
     if (isMobile) {
       // Mobile: full width, bottom half
       _panelWidth = screenSize.width;
-      _panelHeight = screenSize.height * 0.6;
+      _panelHeight = (screenSize.height * 0.6).clamp(minHeight, maxHeight);
       _panelX = 0;
       _panelY = screenSize.height - _panelHeight;
     } else {
       // Desktop: floating panel on the right
       _panelWidth = 420;
-      _panelHeight = 500.0.clamp(_minHeight, screenSize.height - 100);
+      _panelHeight = math.min(500.0, maxHeight);
       _panelX = screenSize.width - _panelWidth - 16;
       _panelY = (screenSize.height - _panelHeight) / 2;
     }
@@ -172,12 +175,13 @@ class _FluQueryDevtoolsState extends State<FluQueryDevtools> {
                               width: _panelWidth,
                               height: _panelHeight,
                               minWidth: isMobile ? screenSize.width : _minWidth,
-                              minHeight: _minHeight,
+                              minHeight:
+                                  math.min(_minHeight, screenSize.height),
                               maxWidth: isMobile
                                   ? screenSize.width
                                   : _maxWidth.clamp(0, screenSize.width - 32),
                               maxHeight:
-                                  _maxHeight.clamp(0, screenSize.height - 32),
+                                  math.min(_maxHeight, screenSize.height),
                               isMobile: isMobile,
                               onMove: (delta) {
                                 setState(() {
@@ -239,7 +243,7 @@ class _ToggleDevtoolsIntent extends Intent {
 class _DevtoolsMaterialScope extends StatelessWidget {
   final Widget child;
 
-  const _DevtoolsMaterialScope({required this.child});
+  const _DevtoolsMaterialScope({super.key, required this.child});
 
   @override
   Widget build(BuildContext context) {
@@ -322,6 +326,7 @@ class _DevtoolsPanelState extends State<_DevtoolsPanel> {
           ClipRRect(
             borderRadius: BorderRadius.circular(widget.isMobile ? 0 : 12),
             child: _DevtoolsMaterialScope(
+              key: ValueKey(widget.isMobile),
               child: DevtoolsPanel(
                 controller: _controller,
                 onClose: widget.onClose,
